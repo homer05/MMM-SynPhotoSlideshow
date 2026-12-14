@@ -12,6 +12,15 @@ npx jest src/regression src/backend/catalog src/backend/playback
 npm run test:report          # classified report when available
 ```
 
+## Gate 2.1 results (2026-12-14)
+
+See [GATE2_1_REVIEW.md](GATE2_1_REVIEW.md).
+
+- P0 persistence / ACK / catalog paging findings IR12–IR21, IR23–IR29, IR31: **fixed** with regression tests.
+- IR22 album/tag/share on reliable path: **partial** (refuses silent empty).
+- IR30 full green suite: **partial** (49 known allowlisted failures remain; 0 unexpected target).
+- E2E: overlapping catalog + mid restart + cycle-2 journal isolation; 10k FS persistence (`journalBytes≈917KiB`, `stateBytes≈180KiB` on Windows-dev).
+
 ## Gate 2 results (2026-12-14)
 
 | Metric                                   | Baseline `068543d` | Gate 2         |

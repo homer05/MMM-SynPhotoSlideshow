@@ -147,14 +147,26 @@ export default class PhotoCatalogService {
     return this.scan(
       sourceNs,
       sources,
-      (source, offset, limit) =>
-        client.listPersonalSpacePage(
+      (source, offset, limit) => {
+        if (
+          source.paramName !== 'person_id' &&
+          source.paramName !== 'concept_id' &&
+          source.paramName !== 'geocoding_id'
+        ) {
+          return Promise.resolve({
+            kind: 'error' as const,
+            reason: 'param' as const,
+            message: `unsupported source param ${source.paramName}`
+          });
+        }
+        return client.listPersonalSpacePage(
           source.id,
           source.paramName,
           offset,
           limit,
           sourceNs
-        ),
+        );
+      },
       options
     );
   }

@@ -58,16 +58,18 @@ interface PlaybackState {
 
 ## Invariants
 
-1. **Paging per source.** Offset += raw record count (videos included). Error 120 halves page size at the same offset (min 50). End = empty page. Repeated page content or overlapping ids within a source → `inconsistent` (retry); only `complete` replaces the active catalog. An empty page alone does **not** prove consistency of a prior shifting album.
-2. **Typed errors.** Never collapse failures to `[]`. Partial/failed scans keep the last valid catalog and the playback state.
-3. **PhotoKey identity.** Never use filename as identity.
-4. **Display ACK.** `DISPLAY_IMAGE` carries `{token, key}`. Only `IMAGE_UPDATED` after `onload` + DOM insertion marks displayed. `IMAGE_FAILED` / timeout → retry → quarantine (after 3).
-5. **Cycle reset** only when every catalog key is displayed or quarantined.
-6. **Persistence.** Atomic snapshot (`tmp` + fsync + rename) + append-only ACK journal. No per-image full-file rewrite.
-7. **URLs.** Built at download time from current session. Never persisted, logged, or sent to the frontend. `FILELIST` = counters only.
-8. **Cache keys unchanged:** `thumbnail_<id>_<space>`, `original_<id>_<space>`.
-9. **Data directory.** Default `<module>/data` via a single resolver; migrate legacy tracker from module root **and** MagicMirror root.
-10. **Exactly-once bound.** Abrupt power loss between display and journal fsync → at-most-one repeat after restart.
+1. **Paging per source.** Offset += raw record count (videos included). Error 120 halves page size at the same offset (min 50). End = empty page. Repeated-page detection uses **raw** record ids (IR16), not filtered photo ids. Overlap / total-drift → `inconsistent` (IR17); only `complete` replaces the active catalog. Synology does not offer a consistent snapshot cursor for personal albums — empty page alone does **not** prove completeness.
+2. **Journal.** ACK lines are cycle-bound; replay uses `journalWatermark` + matching `cycleId` (IR12). Snapshots are periodic (IR19).
+3. **Source vs content fingerprint.** `sourceFingerprint` binds NAS/filters/instance (no secrets); content fingerprint is the photo set (IR15/IR31).
+4. **Typed errors.** Never collapse failures to `[]`. Partial/failed scans keep the last valid catalog and the playback state.
+5. **PhotoKey identity.** Never use filename as identity.
+6. **Display ACK.** `DISPLAY_IMAGE` carries `{token, key}`. Only `IMAGE_UPDATED` after `onload` + DOM insertion marks displayed. `IMAGE_FAILED` / timeout → retry → quarantine (after 3).
+7. **Cycle reset** only when every catalog key is displayed or quarantined.
+8. **Persistence.** Atomic snapshot (`tmp` + fsync + rename) + append-only ACK journal. No per-image full-file rewrite.
+9. **URLs.** Built at download time from current session. Never persisted, logged, or sent to the frontend. `FILELIST` = counters only.
+10. **Cache keys unchanged:** `thumbnail_<id>_<space>`, `original_<id>_<space>`.
+11. **Data directory.** Default `<module>/data` via a single resolver; migrate legacy tracker from module root **and** MagicMirror root.
+12. **Exactly-once bound.** Abrupt power loss between display and journal fsync → at-most-one repeat after restart.
 
 ## Config migration (backward compatible)
 

@@ -12,7 +12,8 @@ export type AlbumSourceKind =
   | 'geocoding'
   | 'tag'
   | 'album'
-  | 'shared';
+  | 'shared'
+  | 'all';
 
 export interface CatalogEntry {
   key: PhotoKey;

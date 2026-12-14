@@ -14,7 +14,10 @@ import PhotoCatalogService, {
   type CatalogSource,
   type PageFetcher
 } from '../../backend/catalog/PhotoCatalogService';
-import type { CatalogEntry } from '../../backend/playback/types';
+import type {
+  CatalogEntry,
+  CatalogSnapshot
+} from '../../backend/playback/types';
 import { makePhotoKey } from '../../backend/playback/photoKey';
 
 jest.mock('../../backend/Logger');
@@ -76,7 +79,7 @@ describe('[IR17] delete during pagination', () => {
         entries: priorEntries,
         stats: []
       }),
-      save: async (snap) => {
+      save: async (snap: CatalogSnapshot) => {
         savedFingerprint = snap.fingerprint;
       },
       filePath: ''

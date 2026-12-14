@@ -2,13 +2,14 @@
 
 ## Status
 
-| Gate                                                  | Status                                                                         |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------ |
-| Gate 0 – Baseline                                     | **Done** (this branch)                                                         |
-| Gate 1 – Root cause + regression tests + docs + rules | **Done** (this branch)                                                         |
-| Gate 2 – Reliable Playback MVP                        | **Done** – see [GATE2_REVIEW.md](GATE2_REVIEW.md); waiting for Gate 3 approval |
-| Gate 3 – Hardening                                    | **Blocked** – waiting for explicit operator approval                           |
-| Gate 4 – Release                                      | Not started                                                                    |
+| Gate                                                  | Status                                                                        |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Gate 0 – Baseline                                     | **Done** (this branch)                                                        |
+| Gate 1 – Root cause + regression tests + docs + rules | **Done** (this branch)                                                        |
+| Gate 2 – Reliable Playback MVP                        | **Done** – [GATE2_REVIEW.md](GATE2_REVIEW.md)                                 |
+| Gate 2.1 – Independent review remediation             | **Done (conditional)** – [GATE2_1_REVIEW.md](GATE2_1_REVIEW.md); IR30 partial |
+| Gate 3 – Hardening                                    | **Blocked** – waiting for explicit operator approval                          |
+| Gate 4 – Release                                      | Not started                                                                   |
 
 ## Gate 2 – Reliable Playback MVP (after approval)
 

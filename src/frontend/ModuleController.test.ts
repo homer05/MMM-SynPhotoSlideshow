@@ -990,8 +990,8 @@ describe('ModuleController', () => {
       // Simulate image error after a short delay
       setTimeout(() => {
         expect(mockLog.log).toHaveBeenCalledWith(
-          '[MMM-SynPhotoSlideshow] Creating image element, src:',
-          'invalid-data'
+          '[MMM-SynPhotoSlideshow] Creating image element, src length:',
+          'invalid-data'.length
         );
         done();
       }, 10);

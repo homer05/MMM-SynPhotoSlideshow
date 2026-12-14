@@ -4,6 +4,8 @@ Verified against the local baseline (`068543d`) with automated regression + evid
 
 **Gate 2 status:** RC1–RC7 mandatory items listed in [GATE2_REVIEW.md](GATE2_REVIEW.md) are fixed in the new catalog ⊥ playback ⊥ ACK path. Legacy batch/`ImageListManager` code may still exist for `playbackStateEnabled=false` fallback; production default is reliable playback.
 
+**Gate 2.1:** Independent review findings IR12–IR31 tracked in [GATE2_1_REVIEW.md](GATE2_1_REVIEW.md). Critical cross-cycle journal replay (IR12), stale in-flight (IR13), filtered-page false inconsistency (IR16), and related controller/catalog defects are fixed. Synology offset pagination remains **not** a consistent snapshot API (IR17 limit).
+
 ## Confirmed findings (with evidence)
 
 | ID          | Summary                                                                                   | Evidence test (key number)                                |

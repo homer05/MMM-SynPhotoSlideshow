@@ -4,6 +4,8 @@
 **Branch:** `feature/reliable-playback`  
 **Baseline:** `068543d` / tag `baseline-gate0`  
 **Gate 0/1 docs commit:** `9c60c50`  
+**Gate 2 MVP commit:** `2308866`  
+**Gate 2.1 remediation:** see [GATE2_1_REVIEW.md](GATE2_1_REVIEW.md) (not fully accepted until IR30 complete)  
 **No push. No production NAS / mm2 / credentials.**
 
 ## Agents used
