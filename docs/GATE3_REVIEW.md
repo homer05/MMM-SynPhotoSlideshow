@@ -40,7 +40,7 @@
 | IR30      | P0       | **Fixed**      | RC WP1 (`d5e3816`): known-test-failures allowlist emptied; 4 legacy suites green   |
 | IR11      | P0       | **Open**       | Production build ↔ baseline mapping is operator-owned                             |
 | IR46–IR49 | —        | **Blocked**    | Definitions missing – see [IR46_IR49_STATUS.md](IR46_IR49_STATUS.md)               |
-| IR50      | P1       | **Open**       | Deploy/rollback docs still mention unsafe `rm -rf` patterns (WP7)                  |
+| IR50      | P1       | **Fixed**      | RC WP7 (`d96c0c9`) – safe swap / rsync excludes; no live `rm -rf`                  |
 
 ## Mandatory acceptance criteria
 
