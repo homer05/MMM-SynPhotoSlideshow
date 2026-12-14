@@ -15,16 +15,16 @@
 
 ## Release Closure work packages
 
-| WP  | Topic                         | Commit      | Result                                               |
-| --- | ----------------------------- | ----------- | ---------------------------------------------------- |
-| 1   | Clear 46 legacy unit failures | `d5e3816`   | **Done** – allowlist 0                               |
-| 2   | IR46–IR49                     | `ace8a5a`   | **Blocked** – IDs undefined; see IR46_IR49_STATUS.md |
-| 3   | F23 metadata write races      | `e736ee1`   | **Done**                                             |
-| 4   | Integration E2E S01–S30       | `981a4c0`   | **Done** (synthetic)                                 |
-| 5   | npm ci / tsc / rollup / jest  | `3088dfd`   | **Done** – 80 suites / 696 tests                     |
-| 6   | Security audit                | _(this RC)_ | **Done** – inventory; no force-fix                   |
-| 7   | IR50 deploy/rollback docs     | _(this RC)_ | **Done** – no live `rm -rf` procedure                |
-| 8   | RELEASE_READINESS             | _(this RC)_ | **This document**                                    |
+| WP  | Topic                         | Commit    | Result                                               |
+| --- | ----------------------------- | --------- | ---------------------------------------------------- |
+| 1   | Clear 46 legacy unit failures | `d5e3816` | **Done** – allowlist 0                               |
+| 2   | IR46–IR49                     | `ace8a5a` | **Blocked** – IDs undefined; see IR46_IR49_STATUS.md |
+| 3   | F23 metadata write races      | `e736ee1` | **Done**                                             |
+| 4   | Integration E2E S01–S30       | `981a4c0` | **Done** (synthetic)                                 |
+| 5   | npm ci / tsc / rollup / jest  | `3088dfd` | **Done** – 80 suites / 696 tests                     |
+| 6   | Security audit                | `1ac7a43` | **Done** – inventory; no force-fix                   |
+| 7   | IR50 deploy/rollback docs     | `d96c0c9` | **Done** – no live `rm -rf` procedure                |
+| 8   | RELEASE_READINESS             | `4b839c1` | **Done** – this document                             |
 
 ## Toolchain evidence (dev PC)
 
