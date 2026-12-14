@@ -7,22 +7,26 @@ Synthetic / code review only. No production penetration test.
 | Finding            | Status                                                                                        |
 | ------------------ | --------------------------------------------------------------------------------------------- |
 | F20 video `exec`   | Remains disabled (Gate 2)                                                                     |
-| F27 base64 in logs | Logger redacts `data:image…;base64` payloads                                                  |
+| F27 base64 in logs | Logger redacts `data:image…;base64` payloads and long non-image payloads                      |
 | F21 Logger path    | Multiple MagicMirror logger path candidates                                                   |
 | IR35 isolation     | Account/share hashed into source fingerprint; per-instance data dirs when no legacy flat data |
 | Catalog offline    | Refuses mismatched `sourceFingerprint`                                                        |
 | Socket video path  | Still rejected                                                                                |
+| F23 metadata races | **Fixed** (RC WP3) – serialized `photo_metadata.json` mutations                               |
+
+## Dependency audit (RC WP6)
+
+See [SECURITY_AUDIT.md](SECURITY_AUDIT.md). `npm audit` after `npm ci`: **42** findings (1 critical / 17 high / 23 moderate / 1 low). Production-relevant: **axios**, **sharp**, **exiftool-vendored** (high). No `audit fix --force` under Feature Freeze.
 
 ## Open / partial
 
-| Finding                        | Status                                                                        |
-| ------------------------------ | ----------------------------------------------------------------------------- |
-| F23 metadata write races       | **Fixed** (RC WP3) – `runMetadataMutation` serializes DB RMW; regression test |
-| Login POST                     | Not re-audited in Gate 3                                                      |
-| Dependency audit (`npm audit`) | Not run in Gate 3 Package F                                                   |
-| Native ARM64 deps on mm2       | Deployment doc only                                                           |
-| Cache path traversal           | Existing key scheme retained; no new hardening pass                           |
-| Session / `_sid` in URLs       | Thumbnail URL still uses sid at runtime; not persisted in catalog entries     |
+| Finding                  | Status                                                            |
+| ------------------------ | ----------------------------------------------------------------- |
+| Login POST               | Not re-audited in Gate 3                                          |
+| Native ARM64 deps on mm2 | Deployment doc; install on device                                 |
+| Cache path traversal     | Existing key scheme retained; no new hardening pass               |
+| Session / `_sid` in URLs | Thumbnail URL still uses sid at runtime; not persisted in catalog |
+| axios / sharp upgrades   | Deferred to Gate 4 dependency hygiene                             |
 
 ## Credentials policy
 
