@@ -1,6 +1,7 @@
-# Target Architecture (Gate 1)
+# Target Architecture (Gate 2 implemented)
 
-Authoritative design for Gate 2+. See also `.cursor/rules/reliable-playback-architecture.mdc`.
+Authoritative design for Gate 2+. Implementation status: [GATE2_REVIEW.md](GATE2_REVIEW.md).  
+See also `.cursor/rules/reliable-playback-architecture.mdc`.
 
 ## Component diagram
 
@@ -57,7 +58,7 @@ interface PlaybackState {
 
 ## Invariants
 
-1. **Paging per source.** Offset += raw record count (videos included). Error 120 halves page size at the same offset (min 50). End = empty page. Repeated page → `partial`.
+1. **Paging per source.** Offset += raw record count (videos included). Error 120 halves page size at the same offset (min 50). End = empty page. Repeated page content or overlapping ids within a source → `inconsistent` (retry); only `complete` replaces the active catalog. An empty page alone does **not** prove consistency of a prior shifting album.
 2. **Typed errors.** Never collapse failures to `[]`. Partial/failed scans keep the last valid catalog and the playback state.
 3. **PhotoKey identity.** Never use filename as identity.
 4. **Display ACK.** `DISPLAY_IMAGE` carries `{token, key}`. Only `IMAGE_UPDATED` after `onload` + DOM insertion marks displayed. `IMAGE_FAILED` / timeout → retry → quarantine (after 3).

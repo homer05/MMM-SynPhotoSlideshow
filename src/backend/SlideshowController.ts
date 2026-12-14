@@ -5,8 +5,8 @@
  * Orchestrates all backend components
  */
 
-import { exec } from 'node:child_process';
 import * as path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import Log from './Logger';
 import ImageListManager from './ImageListManager';
 import TimerManager from './TimerManager';
@@ -17,6 +17,14 @@ import ImageCache from './ImageCache';
 import MemoryMonitor from './MemoryMonitor';
 import BackgroundDownloader from './BackgroundDownloader';
 import ImageDisplayLogger from './ImageDisplayLogger';
+import PhotoCatalogService, {
+  type CatalogSource
+} from './catalog/PhotoCatalogService';
+import CatalogStore from './catalog/CatalogStore';
+import PlaybackEngine from './playback/PlaybackEngine';
+import PlaybackStateStore from './playback/PlaybackStateStore';
+import { migrateLegacyTrackers } from './playback/LegacyTrackerMigration';
+import type { DisplayAck, DisplayFailed } from './playback/types';
 import type { ImageInfo, ModuleConfig } from '../types';
 
 export type NotificationCallback = (
@@ -52,6 +60,22 @@ export default class SlideshowController {
 
   private readonly notificationCallback: NotificationCallback;
 
+  private catalogService: PhotoCatalogService | null = null;
+
+  private playbackEngine: PlaybackEngine | null = null;
+
+  private playbackStore: PlaybackStateStore | null = null;
+
+  private reliablePlayback = true;
+
+  private displayInFlight = false;
+
+  private ackTimer: NodeJS.Timeout | null = null;
+
+  private initialized = false;
+
+  private memoryMonitorStarted = false;
+
   constructor(notificationCallback: NotificationCallback) {
     this.notificationCallback = notificationCallback;
     this.imageListManager = new ImageListManager();
@@ -64,50 +88,245 @@ export default class SlideshowController {
    * Initialize the controller with configuration
    */
   async initialize(payload: Partial<ModuleConfig>): Promise<void> {
+    // F16: ignore duplicate REGISTER_CONFIG once running
+    if (this.initialized && this.config) {
+      Log.info('initialize() ignored – already running (F16)');
+      return;
+    }
+
     const config = ConfigLoader.initialize(payload);
     this.config = config;
+    this.reliablePlayback = config.playbackStateEnabled !== false;
 
-    // Initialize image cache if enabled (needed for logger path)
     if (config.enableImageCache) {
       this.imageCache = new ImageCache(config);
       await this.imageCache.initialize();
     }
 
-    // Initialize image display logger if debug mode is enabled
-    // Pass cache directory path to ensure log file is in same directory as photo_metadata.json
     if (config.logLevel === 'debug') {
-      const cacheDir = config.imageCachePath || path.join(__dirname, '..', '..', '.image-cache');
+      const cacheDir =
+        config.imageCachePath || path.join(__dirname, '.image-cache');
       this.imageDisplayLogger = new ImageDisplayLogger(cacheDir);
       this.imageDisplayLogger.setEnabled(true);
       Log.debug('Image display debug logging enabled');
     }
 
-    // Initialize memory monitor if enabled
-    if (config.enableMemoryMonitor !== false) {
+    if (config.enableMemoryMonitor !== false && !this.memoryMonitorStarted) {
       this.memoryMonitor = new MemoryMonitor(config);
-
       this.memoryMonitor.onCleanupNeeded(() => {
         Log.info('Running memory cleanup');
         if (this.imageCache) {
           void this.imageCache.evictOldFiles();
         }
       });
-
       this.memoryMonitor.start();
+      this.memoryMonitorStarted = true;
     }
 
-    // Initialize image processor
     this.imageProcessor = new ImageProcessor(config, this.imageCache);
+    this.initialized = true;
 
-    // Note: Background downloader and refresh timer are no longer used
-    // Images are loaded dynamically when all current images have been shown
-
-    // Start slideshow after a short delay
     setTimeout(() => {
-      void this.gatherImageList(config, true, 0, true).then(() => {
-        void this.getNextImage();
-      });
+      if (this.reliablePlayback) {
+        void this.startReliablePlayback(config);
+      } else {
+        void this.gatherImageList(config, true, 0, true).then(() => {
+          void this.getNextImage();
+        });
+      }
     }, 200);
+  }
+
+  /**
+   * Gate 2 reliable path: full catalog scan + shuffle bag + ACK-gated display.
+   */
+  private async startReliablePlayback(config: ModuleConfig): Promise<void> {
+    this.playbackStore = new PlaybackStateStore(undefined, config.dataDir);
+    this.catalogService = new PhotoCatalogService(
+      new CatalogStore(undefined, config.dataDir)
+    );
+    this.playbackEngine = new PlaybackEngine({
+      rng: config.randomizeImageOrder === false ? () => 0 : undefined
+    });
+
+    migrateLegacyTrackers(
+      this.playbackStore,
+      {
+        schemaVersion: 1,
+        fingerprint: '',
+        scannedAt: 0,
+        sourceNs: '',
+        entries: [],
+        stats: []
+      },
+      { importLegacy: false }
+    );
+
+    const client = await this.synologyManager.ensureClient(config);
+    if (!client) {
+      Log.error('Reliable playback: Synology client unavailable');
+      return;
+    }
+
+    const sources: CatalogSource[] = [
+      ...(config.synologyPersonIds || []).map(
+        (id): CatalogSource => ({
+          kind: 'person',
+          id,
+          paramName: 'person_id'
+        })
+      ),
+      ...(config.synologyConceptIds || []).map(
+        (id): CatalogSource => ({
+          kind: 'concept',
+          id,
+          paramName: 'concept_id'
+        })
+      ),
+      ...(config.synologyGeocodingIds || []).map(
+        (id): CatalogSource => ({
+          kind: 'geocoding',
+          id,
+          paramName: 'geocoding_id'
+        })
+      )
+    ];
+
+    const pageSize = config.synologyPageSize || config.synologyMaxPhotos || 500;
+    const catalogLimit = config.synologyCatalogLimit ?? 0;
+
+    const scan = await this.catalogService.scanWithClient(
+      config.synologyUrl,
+      sources,
+      client,
+      { pageSize, catalogLimit }
+    );
+
+    let snapshot = this.catalogService.getActive();
+    if (!snapshot) {
+      snapshot = await this.catalogService.loadActive();
+    }
+    if (!snapshot || snapshot.entries.length === 0) {
+      if (scan.status !== 'complete') {
+        Log.warn(
+          `Catalog scan ${scan.status}; no usable catalog yet – will retry`
+        );
+      } else {
+        Log.warn('Catalog is empty');
+      }
+      this.notificationCallback('BACKGROUNDSLIDESHOW_READY', {
+        identifier: config.identifier
+      });
+      return;
+    }
+
+    // FILELIST: counts only – no URLs / session ids (F13)
+    this.notificationCallback('BACKGROUNDSLIDESHOW_FILELIST', {
+      imageList: [],
+      catalogSize: snapshot.entries.length,
+      fingerprint: snapshot.fingerprint
+    });
+
+    const prior = await this.playbackStore.load();
+    if (prior && prior.fingerprint === snapshot.fingerprint) {
+      this.playbackEngine.restore(snapshot, prior);
+      Log.info(
+        `[PLAYBACK] Restored cycle ${prior.cycleId}: displayed=${prior.displayed.length} pending=${prior.pending.length}`
+      );
+    } else {
+      // IR06 default: fresh cycle; optional legacy import
+      const migration = migrateLegacyTrackers(this.playbackStore, snapshot, {
+        importLegacy: config.playbackImportLegacyTracker === true
+      });
+      this.playbackEngine.startNewCycle(snapshot);
+      if (migration.mode === 'imported' && migration.importedKeys.length > 0) {
+        const state = this.playbackEngine.getState();
+        const imported = new Set(migration.importedKeys);
+        state.displayed = migration.importedKeys;
+        state.pending = state.pending.filter((k) => !imported.has(k));
+        this.playbackEngine.setState(state);
+      }
+      await this.playbackStore.save(this.playbackEngine.getState());
+    }
+
+    this.logPlaybackDiagnostics();
+    this.notificationCallback('BACKGROUNDSLIDESHOW_READY', {
+      identifier: config.identifier
+    });
+    void this.getNextImage();
+  }
+
+  private logPlaybackDiagnostics(): void {
+    if (!this.playbackEngine || !this.config?.playbackDiagnosticsEnabled) {
+      const c = this.playbackEngine?.counters();
+      if (c) {
+        Log.info(
+          `[PLAYBACK] Cycle: ${c.cycleId} Displayed: ${c.successfullyDisplayed} Pending: ${c.pending} Coverage: ${(c.playbackCoverage * 100).toFixed(2)}%`
+        );
+      }
+      return;
+    }
+    const c = this.playbackEngine.counters();
+    Log.info(`[PLAYBACK] Cycle: ${c.cycleId}`);
+    Log.info(`[PLAYBACK] Displayed: ${c.successfullyDisplayed}`);
+    Log.info(`[PLAYBACK] Pending: ${c.pending}`);
+    Log.info(`[PLAYBACK] Quarantined: ${c.quarantined}`);
+    Log.info(`[PLAYBACK] Unexpected repeats: ${c.unexpectedRepeats}`);
+    Log.info(`[PLAYBACK] Coverage: ${(c.playbackCoverage * 100).toFixed(2)}%`);
+  }
+
+  async handleDisplayAck(ack: DisplayAck): Promise<void> {
+    if (!this.reliablePlayback || !this.playbackEngine || !this.playbackStore) {
+      return;
+    }
+    if (this.ackTimer) {
+      clearTimeout(this.ackTimer);
+      this.ackTimer = null;
+    }
+    const state = this.playbackEngine.acknowledge(ack.token);
+    if (!state) {
+      Log.debug(`Ignoring stale/duplicate ACK token=${ack.token}`);
+      return;
+    }
+    const key = ack.key || state.lastDisplayed;
+    if (key) {
+      await this.playbackStore.commitAck(state, ack.token, key);
+    } else {
+      await this.playbackStore.save(state);
+    }
+    this.displayInFlight = false;
+    this.logPlaybackDiagnostics();
+
+    if (this.playbackEngine.isCycleComplete()) {
+      Log.info('Playback cycle complete – starting next cycle');
+      this.playbackEngine.startNextCycle();
+      await this.playbackStore.save(this.playbackEngine.getState());
+    }
+
+    const speed = this.config?.slideshowSpeed || 10000;
+    this.timerManager.startSlideshowTimer(() => {
+      void this.getNextImage();
+    }, speed);
+  }
+
+  async handleDisplayFailed(failure: DisplayFailed): Promise<void> {
+    if (!this.reliablePlayback || !this.playbackEngine || !this.playbackStore) {
+      return;
+    }
+    if (this.ackTimer) {
+      clearTimeout(this.ackTimer);
+      this.ackTimer = null;
+    }
+    const state = this.playbackEngine.fail(
+      failure.token,
+      failure.reason || 'display-failed'
+    );
+    if (state) {
+      await this.playbackStore.save(state);
+    }
+    this.displayInFlight = false;
+    Log.warn(`Display failed token=${failure.token}: ${failure.reason ?? ''}`);
+    void this.getNextImage();
   }
 
   /**
@@ -128,19 +347,27 @@ export default class SlideshowController {
       return;
     }
 
-    Log.info(`Gathering image list... (offset: ${offset}, checkForNewFirst: ${checkForNewFirst})`);
+    Log.info(
+      `Gathering image list... (offset: ${offset}, checkForNewFirst: ${checkForNewFirst})`
+    );
 
     // Check cache size and evict if needed
     if (this.imageCache && config.enableImageCache) {
       const currentSize = await this.imageCache.getCurrentCacheSize();
       const maxSize = config.imageCacheMaxSize || 50000; // Default 50GB in MB
       if (currentSize >= maxSize) {
-        Log.info(`Cache size (${currentSize}MB) reached max (${maxSize}MB), evicting old files...`);
+        Log.info(
+          `Cache size (${currentSize}MB) reached max (${maxSize}MB), evicting old files...`
+        );
         await this.imageCache.evictOldFiles();
       }
     }
 
-    const photos = await this.synologyManager.fetchPhotos(config, offset, checkForNewFirst);
+    const photos = await this.synologyManager.fetchPhotos(
+      config,
+      offset,
+      checkForNewFirst
+    );
     const finalImageList = this.imageListManager.prepareImageList(
       photos,
       config,
@@ -181,8 +408,15 @@ export default class SlideshowController {
   /**
    * Get and display the next image in the slideshow
    */
+  // Legacy batch path remains long; Gate 3 will delete it once reliable playback is default-only.
+  // eslint-disable-next-line max-lines-per-function -- legacy fallback until Gate 3
   async getNextImage(): Promise<void> {
     Log.debug('Getting next image...');
+
+    if (this.reliablePlayback && this.playbackEngine) {
+      await this.getNextImageReliable();
+      return;
+    }
 
     if (!this.imageListManager || this.imageListManager.isEmpty()) {
       Log.debug('Image list empty, loading images...');
@@ -214,17 +448,20 @@ export default class SlideshowController {
     // Check if we need to preload next batch (when only 2 images remain)
     const currentList = this.imageListManager.getList();
     const remainingImages = currentList.length - this.imageListManager.index;
-    const batchSize = this.config?.synologyMaxPhotos || 100;
-    
+
     if (remainingImages <= 2 && !this.isLoadingNextBatch && this.config) {
-      Log.info(`Only ${remainingImages} images remaining, preloading next batch in background...`);
+      Log.info(
+        `Only ${remainingImages} images remaining, preloading next batch in background...`
+      );
       void this.preloadNextBatch(); // Load asynchronously without blocking
     }
 
     // Check if all images in current batch have been shown
     if (this.imageListManager.areAllImagesShown()) {
-      Log.info('All images in current batch have been shown, switching to next batch...');
-      
+      Log.info(
+        'All images in current batch have been shown, switching to next batch...'
+      );
+
       if (!this.config) {
         return;
       }
@@ -236,45 +473,59 @@ export default class SlideshowController {
       } else {
         // Next batch not preloaded, load it now (fallback)
         Log.info('Next batch not yet preloaded, loading now...');
-        
+
         // Check if all photos from Synology have been shown
         const allShownSet = this.imageListManager.readShownImagesTracker();
-        const batchSize = this.config.synologyMaxPhotos || 100;
+        const pageBatchSize = this.config.synologyMaxPhotos || 100;
         const currentOffset = this.imageListManager.getCurrentBatchOffset();
-        
+
         // Try to load next batch
         // First, check for new photos (offset 0)
-        const newPhotos = await this.synologyManager.fetchPhotos(this.config, 0, true);
-        
+        const newPhotos = await this.synologyManager.fetchPhotos(
+          this.config,
+          0,
+          true
+        );
+
         if (newPhotos.length > 0) {
           // Filter out already shown photos
-          const unseenNewPhotos = newPhotos.filter(photo => !allShownSet.has(photo.path));
-          
+          const unseenNewPhotos = newPhotos.filter(
+            (photo) => !allShownSet.has(photo.path)
+          );
+
           if (unseenNewPhotos.length > 0) {
-            Log.info(`Found ${unseenNewPhotos.length} new unseen photos, loading them first`);
+            Log.info(
+              `Found ${unseenNewPhotos.length} new unseen photos, loading them first`
+            );
             await this.gatherImageList(this.config, false, 0, true);
           } else {
             // No new unseen photos, load next batch
-            const nextOffset = currentOffset + batchSize;
+            const nextOffset = currentOffset + pageBatchSize;
             Log.info(`Loading next batch with offset ${nextOffset}`);
             await this.gatherImageList(this.config, false, nextOffset, false);
           }
         } else {
           // No new photos, try next batch
-          const nextOffset = currentOffset + batchSize;
-          const nextBatchPhotos = await this.synologyManager.fetchPhotos(this.config, nextOffset, false);
-          
+          const nextOffset = currentOffset + pageBatchSize;
+          const nextBatchPhotos = await this.synologyManager.fetchPhotos(
+            this.config,
+            nextOffset,
+            false
+          );
+
           if (nextBatchPhotos.length > 0) {
             Log.info(`Loading next batch with offset ${nextOffset}`);
             await this.gatherImageList(this.config, false, nextOffset, false);
           } else {
             // No more photos available - all photos from Synology have been shown
-            Log.info('All photos from Synology have been shown, resetting tracker and starting from beginning');
+            Log.info(
+              'All photos from Synology have been shown, resetting tracker and starting from beginning'
+            );
             this.imageListManager.resetShownImagesTracker();
             await this.gatherImageList(this.config, false, 0, true);
           }
         }
-        
+
         // After loading new batch, get next image
         if (this.imageListManager.isEmpty()) {
           Log.warn('No images available after loading next batch');
@@ -308,17 +559,22 @@ export default class SlideshowController {
           data: data || '',
           index: this.imageListManager.index,
           total: this.imageListManager.getList().length,
-          metadata: metadata
+          metadata
         };
-        
+
         // Debug output for metadata
         if (metadata) {
           Log.debug(`Image metadata for "${image.path}":`);
           if (metadata.captureDate) {
             Log.debug(`  Capture Date: ${metadata.captureDate}`);
           }
-          if (metadata.latitude !== undefined && metadata.longitude !== undefined) {
-            Log.debug(`  Location: ${metadata.location} (${metadata.latitude}, ${metadata.longitude})`);
+          if (
+            metadata.latitude !== undefined &&
+            metadata.longitude !== undefined
+          ) {
+            Log.debug(
+              `  Location: ${metadata.location} (${metadata.latitude}, ${metadata.longitude})`
+            );
           }
           if (metadata.camera) {
             Log.debug(`  Camera: ${metadata.camera}`);
@@ -326,14 +582,17 @@ export default class SlideshowController {
         } else {
           Log.debug(`No metadata available for "${image.path}"`);
         }
-        
+
         Log.debug(`Sending DISPLAY_IMAGE notification for "${image.path}"`);
-        
+
         // Log image display to debug file if enabled
         if (this.imageDisplayLogger) {
-          void this.imageDisplayLogger.logImageDisplay(returnPayload, image.synologyId);
+          void this.imageDisplayLogger.logImageDisplay(
+            returnPayload,
+            image.synologyId
+          );
         }
-        
+
         this.notificationCallback(
           'BACKGROUNDSLIDESHOW_DISPLAY_IMAGE',
           returnPayload
@@ -346,7 +605,9 @@ export default class SlideshowController {
     );
 
     const slideshowSpeed = this.config?.slideshowSpeed || 10000;
-    Log.info(`Using slideshowSpeed: ${slideshowSpeed}ms (${slideshowSpeed / 1000}s)`);
+    Log.info(
+      `Using slideshowSpeed: ${slideshowSpeed}ms (${slideshowSpeed / 1000}s)`
+    );
     this.timerManager.startSlideshowTimer(() => {
       void this.getNextImage();
     }, slideshowSpeed);
@@ -358,9 +619,167 @@ export default class SlideshowController {
   }
 
   /**
+   * Reliable-playback next image: single-flight, tokenised DISPLAY_IMAGE,
+   * timer starts only after ACK (F04/F08/F10/F18).
+   */
+  private async getNextImageReliable(): Promise<void> {
+    if (!this.config || !this.playbackEngine || !this.playbackStore) return;
+    if (this.displayInFlight) {
+      Log.debug('getNextImageReliable skipped – display already in flight');
+      return;
+    }
+
+    if (this.playbackEngine.isCycleComplete()) {
+      this.playbackEngine.startNextCycle();
+      await this.playbackStore.save(this.playbackEngine.getState());
+    }
+
+    const token = randomUUID();
+    const key = this.playbackEngine.beginDisplay(token);
+    if (!key) {
+      Log.warn('No pending photos in playback engine');
+      return;
+    }
+
+    const entry = this.playbackEngine.getCatalogEntry(key);
+    if (!entry) {
+      this.playbackEngine.fail(token, 'missing-catalog-entry');
+      await this.playbackStore.save(this.playbackEngine.getState());
+      void this.getNextImageReliable();
+      return;
+    }
+
+    this.displayInFlight = true;
+    const client = this.synologyManager.getClient();
+    const imageUrl = client
+      ? (
+          client as unknown as {
+            getPhotoUrlPublic?: (
+              id: number,
+              cacheKey: string | undefined,
+              spaceId: number
+            ) => string;
+          }
+        ).getPhotoUrlPublic?.(
+          entry.synologyId,
+          entry.thumbCacheKey,
+          entry.spaceId
+        ) ||
+        // Fall back: temporary URL builder via downloadOriginal / thumbnail path
+        null
+      : null;
+
+    // Build thumbnail URL through existing private method via a thin public wrapper
+    const url =
+      imageUrl ||
+      this.buildThumbnailUrl(
+        entry.synologyId,
+        entry.thumbCacheKey,
+        entry.spaceId
+      );
+
+    this.imageProcessor?.readFile(
+      entry.filename,
+      (data, metadata) => {
+        if (!data) {
+          void this.handleDisplayFailed({
+            token,
+            key,
+            path: entry.filename,
+            reason: 'download-failed'
+          });
+          return;
+        }
+        const counters = this.playbackEngine!.counters();
+        const payload: ImageInfo = {
+          identifier: this.config?.identifier || '',
+          path: entry.filename,
+          data,
+          index: counters.successfullyDisplayed + 1,
+          total: counters.catalogTotal,
+          token,
+          key,
+          metadata
+        };
+        if (this.imageDisplayLogger) {
+          // Logger still fires at send time; ACK-only logging is Gate 3 polish
+          void this.imageDisplayLogger.logImageDisplay(
+            payload,
+            entry.synologyId
+          );
+        }
+        this.notificationCallback('BACKGROUNDSLIDESHOW_DISPLAY_IMAGE', payload);
+
+        const timeout = this.config?.playbackAckTimeout || 30000;
+        this.ackTimer = setTimeout(() => {
+          void this.handleDisplayFailed({
+            token,
+            key,
+            path: entry.filename,
+            reason: 'ack-timeout'
+          });
+        }, timeout);
+      },
+      url,
+      client,
+      entry.synologyId,
+      entry.spaceId
+    );
+  }
+
+  /** Build a thumbnail URL without persisting it in the catalog */
+  private buildThumbnailUrl(
+    photoId: number,
+    cacheKey: string | undefined,
+    spaceId: number
+  ): string | null {
+    const client = this.synologyManager.getClient();
+    if (!client || !this.config) return null;
+    // Use download path preference: ImageProcessor accepts any URL the client can fetch
+    const quoted = `"${cacheKey ?? ''}"`;
+    const api = 'SYNO.Foto.Thumbnail';
+    const { sid } = client as unknown as { sid?: string | null };
+    if (!sid) return null;
+    return `${this.config.synologyUrl}/webapi/entry.cgi?api=${api}&version=2&method=get&id=${photoId}&cache_key=${quoted}&type="unit"&size="xl"&_sid=${sid}&space_id=${spaceId}`;
+  }
+
+  /**
    * Get and display the previous image
    */
   getPreviousImage(): void {
+    if (this.reliablePlayback && this.playbackEngine) {
+      // F17: history only – do not double-call getNextImage / do not consume the bag
+      const key = this.playbackEngine.previousKey();
+      if (!key) return;
+      const entry = this.playbackEngine.getCatalogEntry(key);
+      if (!entry) return;
+      const client = this.synologyManager.getClient();
+      const url = this.buildThumbnailUrl(
+        entry.synologyId,
+        entry.thumbCacheKey,
+        entry.spaceId
+      );
+      this.imageProcessor?.readFile(
+        entry.filename,
+        (data, metadata) => {
+          if (!data) return;
+          this.notificationCallback('BACKGROUNDSLIDESHOW_DISPLAY_IMAGE', {
+            identifier: this.config?.identifier || '',
+            path: entry.filename,
+            data,
+            index: 0,
+            total: this.playbackEngine!.getCatalogSize(),
+            key,
+            metadata
+          } as ImageInfo);
+        },
+        url,
+        client,
+        entry.synologyId,
+        entry.spaceId
+      );
+      return;
+    }
     if (this.imageListManager) {
       this.imageListManager.getPreviousImage();
     }
@@ -376,37 +795,55 @@ export default class SlideshowController {
     }
 
     this.isLoadingNextBatch = true;
-    
+
     try {
       // Check if all photos from Synology have been shown
       const allShownSet = this.imageListManager.readShownImagesTracker();
       const batchSize = this.config.synologyMaxPhotos || 100;
       const currentOffset = this.imageListManager.getCurrentBatchOffset();
-      
+
       // First, check for new photos (offset 0)
-      const newPhotos = await this.synologyManager.fetchPhotos(this.config, 0, true);
-      
+      const newPhotos = await this.synologyManager.fetchPhotos(
+        this.config,
+        0,
+        true
+      );
+
       if (newPhotos.length > 0) {
         // Filter out already shown photos
-        const unseenNewPhotos = newPhotos.filter(photo => !allShownSet.has(photo.path));
-        
+        const unseenNewPhotos = newPhotos.filter(
+          (photo) => !allShownSet.has(photo.path)
+        );
+
         if (unseenNewPhotos.length > 0) {
-          Log.info(`Preloading ${unseenNewPhotos.length} new unseen photos in background`);
+          Log.info(
+            `Preloading ${unseenNewPhotos.length} new unseen photos in background`
+          );
           this.imageListManager.prepareImageList(newPhotos, this.config, true); // Preload mode
           return;
         }
       }
-      
+
       // No new unseen photos, preload next batch
       const nextOffset = currentOffset + batchSize;
       Log.info(`Preloading next batch with offset ${nextOffset} in background`);
-      const nextBatchPhotos = await this.synologyManager.fetchPhotos(this.config, nextOffset, false);
-      
+      const nextBatchPhotos = await this.synologyManager.fetchPhotos(
+        this.config,
+        nextOffset,
+        false
+      );
+
       if (nextBatchPhotos.length > 0) {
-        this.imageListManager.prepareImageList(nextBatchPhotos, this.config, true); // Preload mode
+        this.imageListManager.prepareImageList(
+          nextBatchPhotos,
+          this.config,
+          true
+        ); // Preload mode
       } else {
         // No more photos available - all photos from Synology have been shown
-        Log.info('All photos from Synology have been shown, will reset tracker when current batch ends');
+        Log.info(
+          'All photos from Synology have been shown, will reset tracker when current batch ends'
+        );
         // Don't reset tracker here - wait until all current images are shown
       }
     } catch (error) {
@@ -439,13 +876,18 @@ export default class SlideshowController {
   }
 
   /**
-   * Play a video file
+   * Play a video file.
+   *
+   * Gate 2 / F20: the previous implementation used `exec` with shell
+   * interpolation of a socket-supplied path (command injection). omxplayer is
+   * also unavailable on Raspberry Pi OS Bookworm. Video playback is therefore
+   * disabled; the request is rejected and logged. A future Gate may re-enable
+   * a vetted player via execFile + allowlisted absolute paths only.
    */
-  playVideo(videoPath: string): void {
-    Log.info('Playing video');
-    exec(`omxplayer --win 0,0,1920,1080 --alpha 180 ${videoPath}`, () => {
-      this.notificationCallback('BACKGROUNDSLIDESHOW_PLAY', null);
-      Log.info('Video playback complete');
-    });
+  playVideo(videoPath: unknown): void {
+    Log.warn(
+      `playVideo disabled for security (F20); ignoring request: ${typeof videoPath === 'string' ? 'string' : typeof videoPath}`
+    );
+    this.notificationCallback('BACKGROUNDSLIDESHOW_PLAY', null);
   }
 }

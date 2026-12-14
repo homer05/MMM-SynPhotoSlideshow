@@ -2,13 +2,13 @@
 
 ## Status
 
-| Gate                                                  | Status                                               |
-| ----------------------------------------------------- | ---------------------------------------------------- |
-| Gate 0 – Baseline                                     | **Done** (this branch)                               |
-| Gate 1 – Root cause + regression tests + docs + rules | **Done** (this branch)                               |
-| Gate 2 – Reliable Playback MVP                        | **Blocked** – waiting for explicit operator approval |
-| Gate 3 – Hardening                                    | Not started                                          |
-| Gate 4 – Release                                      | Not started                                          |
+| Gate                                                  | Status                                                                         |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Gate 0 – Baseline                                     | **Done** (this branch)                                                         |
+| Gate 1 – Root cause + regression tests + docs + rules | **Done** (this branch)                                                         |
+| Gate 2 – Reliable Playback MVP                        | **Done** – see [GATE2_REVIEW.md](GATE2_REVIEW.md); waiting for Gate 3 approval |
+| Gate 3 – Hardening                                    | **Blocked** – waiting for explicit operator approval                           |
+| Gate 4 – Release                                      | Not started                                                                    |
 
 ## Gate 2 – Reliable Playback MVP (after approval)
 
@@ -39,8 +39,8 @@ For each fixed finding: change `regressionTest` → `test`, remove/invert `[EVID
 - Rollup build succeeds; bundle path test for `DATA_DIR` passes
 - Cache keys unchanged; no production deploy
 
-**Must be fixed in Gate 2:** F01, F01b, F02, F03, F04, F05, F06, F07, F08, F09, F10, F12, F13 (session/url), F15, F19, RC1.  
-**May slip to Gate 3:** F11 polish, F16/F17/F18 fine-tuning, F20 hardening (minimum: reject metacharacters in Gate 2), F21–F27.
+**Fixed in Gate 2:** F01, F01b, F02, F03, F04, F05, F06, F07, F08, F09, F10, F12, F13, F15, F16, F17, F18, F19, F20 (path disabled), F25, F26, RC1.  
+**Gate 3:** F11 polish, F21–F24, F27, Pi performance, remaining 49 stale unit tests, long-run simulation.
 
 ## Gate 3 – Hardening
 

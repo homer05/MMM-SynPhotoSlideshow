@@ -1,55 +1,38 @@
 /**
  * @jest-environment node
  *
- * F12 – addImageToShown() does existsSync + appendFileSync + a full
- * readFileSync of the tracker after every append (O(n) I/O per image).
+ * F12 – ACK journal append-only; atomic snapshot.
  */
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import PlaybackStateStore from '../../backend/playback/PlaybackStateStore';
+import { emptyState } from '../../backend/playback/PlaybackEngine';
 
-jest.mock('node:fs');
 jest.mock('../../backend/Logger');
 
-import FileSystem from 'node:fs';
-import ImageListManager from '../../backend/ImageListManager';
-import { regressionTest } from '../../test-utils/regression';
-import { MemoryTrackerFs } from './helpers';
-
-describe('[F12] tracker I/O', () => {
-  let tracker: MemoryTrackerFs;
-  let manager: ImageListManager;
+describe('[F12] tracker IO (fixed)', () => {
+  let dir: string;
 
   beforeEach(() => {
-    jest.clearAllMocks();
-    tracker = new MemoryTrackerFs();
-    Object.assign(FileSystem, {
-      existsSync: tracker.existsSync,
-      readFileSync: tracker.readFileSync,
-      appendFileSync: tracker.appendFileSync,
-      writeFileSync: tracker.writeFileSync,
-      mkdirSync: tracker.mkdirSync
-    });
-    manager = new ImageListManager();
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pb-'));
   });
 
-  regressionTest(
-    '[REGRESSION][F12] appending N photos does not re-read the whole tracker N times',
-    () => {
-      for (let id = 1; id <= 20; id++) {
-        manager.addImageToShown(`SYN_${id}.jpg`, id);
-      }
-      // Target: at most a constant number of full reads (e.g. on load), not one per append
-      expect(tracker.readFileSync.mock.calls.length).toBeLessThan(5);
-    }
-  );
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
 
-  test('[EVIDENCE][F12] each of 20 appends triggers existsSync + appendFileSync + readFileSync', () => {
-    for (let id = 1; id <= 20; id++) {
-      manager.addImageToShown(`SYN_${id}.jpg`, id);
-    }
-
-    expect(tracker.appendFileSync).toHaveBeenCalledTimes(19); // first write creates the file
-    expect(tracker.writeFileSync).toHaveBeenCalledTimes(1);
-    expect(tracker.existsSync.mock.calls.length).toBeGreaterThanOrEqual(20);
-    expect(tracker.readFileSync).toHaveBeenCalledTimes(20);
-    expect(tracker.lines()).toHaveLength(20);
+  test('[FIXED][F12] commitAck appends journal and writes atomic snapshot', async () => {
+    const store = new PlaybackStateStore(dir, dir);
+    const state = emptyState('fp');
+    state.displayed = ['ns:0:1'];
+    state.pending = ['ns:0:2'];
+    await store.commitAck(state, 'tok', 'ns:0:1');
+    const journal = await store.readJournal();
+    expect(journal.some((e) => e.kind === 'ack' && e.token === 'tok')).toBe(
+      true
+    );
+    const loaded = await store.load();
+    expect(loaded?.displayed).toContain('ns:0:1');
   });
 });

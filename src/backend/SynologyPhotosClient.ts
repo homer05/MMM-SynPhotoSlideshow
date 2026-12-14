@@ -12,6 +12,8 @@
 import axios from 'axios';
 import Log from './Logger';
 import type { ModuleConfig, PhotoItem } from '../types';
+import { makePhotoKey } from './playback/photoKey';
+import type { CatalogEntry, PageOutcome } from './playback/types';
 
 interface SynologyPhoto {
   id: number;
@@ -87,7 +89,9 @@ class SynologyPhotosClient {
     this.geocodingIds = config.synologyGeocodingIds || [];
     this.useSharedAlbum = Boolean(this.shareToken);
     this.maxPhotosToFetch = config.synologyMaxPhotos || 1000;
-    Log.debug(`SynologyPhotosClient initialized with maxPhotosToFetch: ${this.maxPhotosToFetch} (from config.synologyMaxPhotos: ${config.synologyMaxPhotos})`);
+    Log.debug(
+      `SynologyPhotosClient initialized with maxPhotosToFetch: ${this.maxPhotosToFetch} (from config.synologyMaxPhotos: ${config.synologyMaxPhotos})`
+    );
   }
 
   /**
@@ -102,24 +106,29 @@ class SynologyPhotosClient {
 
     // Authenticate with FileStation (for browsing)
     try {
-      const fileStationResponse = await axios.get(`${this.baseUrl}${this.authApiPath}`, {
-        params: {
-          api: 'SYNO.API.Auth',
-          version: '3',
-          method: 'login',
-          account: this.account,
-          passwd: this.password,
-          session: 'FileStation',
-          format: 'sid'
-        },
-        timeout: 10000
-      });
+      const fileStationResponse = await axios.get(
+        `${this.baseUrl}${this.authApiPath}`,
+        {
+          params: {
+            api: 'SYNO.API.Auth',
+            version: '3',
+            method: 'login',
+            account: this.account,
+            passwd: this.password,
+            session: 'FileStation',
+            format: 'sid'
+          },
+          timeout: 10000
+        }
+      );
 
       if (fileStationResponse.data.success) {
         this.sid = fileStationResponse.data.data.sid;
         Log.debug('Successfully authenticated with FileStation session');
       } else {
-        Log.warn(`FileStation authentication failed: ${JSON.stringify(fileStationResponse.data)}`);
+        Log.warn(
+          `FileStation authentication failed: ${JSON.stringify(fileStationResponse.data)}`
+        );
       }
     } catch (error) {
       Log.warn(`FileStation authentication error: ${(error as Error).message}`);
@@ -127,29 +136,36 @@ class SynologyPhotosClient {
 
     // Authenticate with PhotoStation (optional - not required, FileStation is sufficient)
     try {
-      const photoStationResponse = await axios.get(`${this.baseUrl}${this.authApiPath}`, {
-        params: {
-          api: 'SYNO.API.Auth',
-          version: '3',
-          method: 'login',
-          account: this.account,
-          passwd: this.password,
-          session: 'PhotoStation',
-          format: 'sid'
-        },
-        timeout: 10000
-      });
+      const photoStationResponse = await axios.get(
+        `${this.baseUrl}${this.authApiPath}`,
+        {
+          params: {
+            api: 'SYNO.API.Auth',
+            version: '3',
+            method: 'login',
+            account: this.account,
+            passwd: this.password,
+            session: 'PhotoStation',
+            format: 'sid'
+          },
+          timeout: 10000
+        }
+      );
 
       if (photoStationResponse.data.success) {
         this.photoSid = photoStationResponse.data.data.sid;
         Log.info('Successfully authenticated with PhotoStation session');
       } else {
         // PhotoStation is optional - FileStation is sufficient for our use case
-        Log.debug(`PhotoStation authentication failed (not critical): ${JSON.stringify(photoStationResponse.data)}`);
+        Log.debug(
+          `PhotoStation authentication failed (not critical): ${JSON.stringify(photoStationResponse.data)}`
+        );
       }
     } catch (error) {
       // PhotoStation is optional - FileStation is sufficient for our use case
-      Log.debug(`PhotoStation authentication error (not critical): ${(error as Error).message}`);
+      Log.debug(
+        `PhotoStation authentication error (not critical): ${(error as Error).message}`
+      );
     }
 
     // At least one session should work
@@ -157,7 +173,9 @@ class SynologyPhotosClient {
       const sessions = [];
       if (this.sid) sessions.push('FileStation');
       if (this.photoSid) sessions.push('PhotoStation');
-      Log.info(`Successfully authenticated with Synology (sessions: ${sessions.join(', ')})`);
+      Log.info(
+        `Successfully authenticated with Synology (sessions: ${sessions.join(', ')})`
+      );
       return true;
     }
 
@@ -370,7 +388,10 @@ class SynologyPhotosClient {
    * Fetch photos from a person album (KI-generated album)
    * Uses person_id parameter
    */
-  private async fetchPersonPhotos(personId: number, offset: number = 0): Promise<PhotoItem[]> {
+  private async fetchPersonPhotos(
+    personId: number,
+    offset: number = 0
+  ): Promise<PhotoItem[]> {
     return await this.tryFetchPersonalSpaceAlbum(
       personId,
       'person_id',
@@ -383,7 +404,10 @@ class SynologyPhotosClient {
    * Fetch photos from a concept album (KI-generated album)
    * Uses concept_id parameter
    */
-  private async fetchConceptPhotos(conceptId: number, offset: number = 0): Promise<PhotoItem[]> {
+  private async fetchConceptPhotos(
+    conceptId: number,
+    offset: number = 0
+  ): Promise<PhotoItem[]> {
     return await this.tryFetchPersonalSpaceAlbum(
       conceptId,
       'concept_id',
@@ -396,13 +420,120 @@ class SynologyPhotosClient {
    * Fetch photos from a geocoding album (KI-generated album)
    * Uses geocoding_id parameter
    */
-  private async fetchGeocodingPhotos(geocodingId: number, offset: number = 0): Promise<PhotoItem[]> {
+  private async fetchGeocodingPhotos(
+    geocodingId: number,
+    offset: number = 0
+  ): Promise<PhotoItem[]> {
     return await this.tryFetchPersonalSpaceAlbum(
       geocodingId,
       'geocoding_id',
       'geocoding',
       offset
     );
+  }
+
+  /**
+   * Typed single-page fetch for the PhotoCatalogService (Gate 2).
+   * Advances must use `rawCount`. Error 120 is reported as reason `param`
+   * so the catalog service can shrink the page size at the same offset.
+   * Does not embed session ids into CatalogEntry.
+   */
+  async listPersonalSpacePage(
+    albumId: number,
+    paramName: 'person_id' | 'concept_id' | 'geocoding_id',
+    offset: number,
+    limit: number,
+    sourceNs: string
+  ): Promise<PageOutcome> {
+    if (!this.sid && !this.useSharedAlbum) {
+      return { kind: 'error', reason: 'auth', message: 'not authenticated' };
+    }
+
+    try {
+      const params: Record<string, unknown> = {
+        api: 'SYNO.Foto.Browse.Item',
+        version: '1',
+        method: 'list',
+        offset,
+        limit,
+        space_id: 0,
+        additional:
+          '["thumbnail","resolution","orientation","video_convert","video_meta","provider_user_id"]'
+      };
+      params[paramName] = albumId;
+      if (this.useSharedAlbum) {
+        params.passphrase = this.shareToken;
+      } else {
+        params._sid = this.sid;
+      }
+
+      const response = await axios.get(`${this.baseUrl}${this.photosApiPath}`, {
+        params,
+        timeout: 30000
+      });
+
+      if (response.data.success) {
+        const rawPhotos: SynologyPhoto[] = response.data.data.list || [];
+        if (rawPhotos.length === 0) {
+          return { kind: 'end', rawCount: 0 };
+        }
+        let skipped = 0;
+        const items: CatalogEntry[] = [];
+        for (const photo of rawPhotos) {
+          if (photo.type !== 'photo' && photo.type !== 'live_photo') {
+            skipped += 1;
+            continue;
+          }
+          const spaceId = 0;
+          items.push({
+            key: makePhotoKey(sourceNs, spaceId, photo.id),
+            synologyId: photo.id,
+            spaceId,
+            filename: photo.filename || `photo_${photo.id}`,
+            takenAt: photo.time ? photo.time * 1000 : undefined,
+            indexedAt: photo.indexed_time
+              ? photo.indexed_time * 1000
+              : undefined,
+            thumbCacheKey: photo.additional?.thumbnail?.cache_key,
+            sources: [`${paramName}:${albumId}`]
+          });
+        }
+        return {
+          kind: 'page',
+          rawCount: rawPhotos.length,
+          items,
+          skipped,
+          requestedLimit: limit,
+          effectiveLimit: limit
+        };
+      }
+
+      const code = response.data.error?.code as number | undefined;
+      if (code === 120) {
+        return { kind: 'error', reason: 'param', code };
+      }
+      if (code === 106 || code === 107 || code === 119) {
+        return { kind: 'error', reason: 'session', code };
+      }
+      if (code === 400 || code === 105) {
+        return { kind: 'error', reason: 'auth', code };
+      }
+      if (code === 609) {
+        return { kind: 'end', rawCount: 0 };
+      }
+      return {
+        kind: 'error',
+        reason: 'transient',
+        code,
+        message: JSON.stringify(response.data.error ?? {})
+      };
+    } catch (error) {
+      return {
+        kind: 'error',
+        reason: 'transient',
+        message: (error as Error).message
+      };
+    }
   }
 
   /**
@@ -417,13 +548,15 @@ class SynologyPhotosClient {
     try {
       // SYNOLOGY_MAX_PHOTOS is now a batch size - fetch exactly that many photos
       const batchSize = this.maxPhotosToFetch > 0 ? this.maxPhotosToFetch : 100;
-      Log.debug(`Fetching ${typeName} ${albumId} with batch size: ${batchSize}, offset: ${offset}`);
+      Log.debug(
+        `Fetching ${typeName} ${albumId} with batch size: ${batchSize}, offset: ${offset}`
+      );
 
       const params: Record<string, unknown> = {
         api: 'SYNO.Foto.Browse.Item',
         version: '1',
         method: 'list',
-        offset: offset,
+        offset,
         limit: batchSize,
         space_id: 0,
         _sid: this.sid,
@@ -444,34 +577,41 @@ class SynologyPhotosClient {
 
       if (response.data.success) {
         const rawPhotos: SynologyPhoto[] = response.data.data.list || [];
-        Log.debug(`API returned ${rawPhotos.length} photos for ${typeName} ${albumId} (batch size: ${batchSize}, offset: ${offset})`);
-        
+        Log.debug(
+          `API returned ${rawPhotos.length} photos for ${typeName} ${albumId} (batch size: ${batchSize}, offset: ${offset})`
+        );
+
         // Store person_id for person albums (used for alternative download method)
         const personId = paramName === 'person_id' ? albumId : undefined;
-        
+
         // Process photos first, then sort by creation date (newest first)
-        let processedPhotos = this.processPhotoList(rawPhotos, 0, personId);
-        
+        const processedPhotos = this.processPhotoList(rawPhotos, 0, personId);
+
         // Sort by creation date (newest first) to ensure new images are prioritized
         processedPhotos.sort((a, b) => {
           const dateA = a.created || 0;
           const dateB = b.created || 0;
           return dateB - dateA; // Descending order (newest first)
         });
-        Log.debug(`After processing: ${processedPhotos.length} photos (filtered from ${rawPhotos.length} raw photos)`);
-        
+        Log.debug(
+          `After processing: ${processedPhotos.length} photos (filtered from ${rawPhotos.length} raw photos)`
+        );
+
         Log.info(
           `Successfully fetched ${processedPhotos.length} photos for personal space album ${albumId} as ${typeName} (offset: ${offset})`
         );
-        
+
         // Debug: Create mapping of unit_id to person_id for person albums
         if (paramName === 'person_id' && processedPhotos.length > 0) {
-          const unitIds = processedPhotos.map(photo => photo.synologyId).filter(id => id !== undefined).join(', ');
+          const unitIds = processedPhotos
+            .map((photo) => photo.synologyId)
+            .filter((id) => id !== undefined)
+            .join(', ');
           Log.debug(
             `Person ID ${albumId} (${typeName}) contains ${processedPhotos.length} photos with unit_ids: ${unitIds}`
           );
         }
-        
+
         return processedPhotos;
       }
 
@@ -497,18 +637,18 @@ class SynologyPhotosClient {
           Log.info(
             `Successfully fetched ${rawPhotos.length} photos for personal space album ${albumId} as ${typeName} (with reduced limit)`
           );
-          
+
           // Store person_id for person albums (used for alternative download method)
           const personId = paramName === 'person_id' ? albumId : undefined;
-          
+
           // Debug: Create mapping of unit_id to person_id for person albums
           if (paramName === 'person_id' && rawPhotos.length > 0) {
-            const unitIds = rawPhotos.map(photo => photo.id).join(', ');
+            const unitIds = rawPhotos.map((photo) => photo.id).join(', ');
             Log.debug(
               `Person ID ${albumId} (${typeName}) contains ${rawPhotos.length} photos with unit_ids: ${unitIds}`
             );
           }
-          
+
           return this.processPhotoList(rawPhotos, 0, personId);
         }
       }
@@ -534,7 +674,10 @@ class SynologyPhotosClient {
    * @param offset - Offset for pagination (default: 0)
    * @param checkForNewFirst - If true, fetch newest photos first (offset 0), then continue with offset
    */
-  private async fetchPhotosByPersonalSpaceAlbums(offset: number = 0, checkForNewFirst: boolean = false): Promise<PhotoItem[]> {
+  private async fetchPhotosByPersonalSpaceAlbums(
+    offset: number = 0,
+    checkForNewFirst: boolean = false
+  ): Promise<PhotoItem[]> {
     const fetchPromises: Promise<PhotoItem[]>[] = [];
 
     // If checking for new photos first, fetch offset 0 for all albums
@@ -542,7 +685,9 @@ class SynologyPhotosClient {
 
     // Fetch person photos
     if (this.personIds.length > 0) {
-      Log.info(`Fetching photos from persons: ${this.personIds.join(', ')} (offset: ${actualOffset})`);
+      Log.info(
+        `Fetching photos from persons: ${this.personIds.join(', ')} (offset: ${actualOffset})`
+      );
       for (const personId of this.personIds) {
         fetchPromises.push(this.fetchPersonPhotos(personId, actualOffset));
       }
@@ -550,7 +695,9 @@ class SynologyPhotosClient {
 
     // Fetch concept photos
     if (this.conceptIds.length > 0) {
-      Log.info(`Fetching photos from concepts: ${this.conceptIds.join(', ')} (offset: ${actualOffset})`);
+      Log.info(
+        `Fetching photos from concepts: ${this.conceptIds.join(', ')} (offset: ${actualOffset})`
+      );
       for (const conceptId of this.conceptIds) {
         fetchPromises.push(this.fetchConceptPhotos(conceptId, actualOffset));
       }
@@ -558,9 +705,13 @@ class SynologyPhotosClient {
 
     // Fetch geocoding photos
     if (this.geocodingIds.length > 0) {
-      Log.info(`Fetching photos from geocoding: ${this.geocodingIds.join(', ')} (offset: ${actualOffset})`);
+      Log.info(
+        `Fetching photos from geocoding: ${this.geocodingIds.join(', ')} (offset: ${actualOffset})`
+      );
       for (const geocodingId of this.geocodingIds) {
-        fetchPromises.push(this.fetchGeocodingPhotos(geocodingId, actualOffset));
+        fetchPromises.push(
+          this.fetchGeocodingPhotos(geocodingId, actualOffset)
+        );
       }
     }
 
@@ -582,7 +733,9 @@ class SynologyPhotosClient {
       // SYNOLOGY_MAX_PHOTOS is now a batch size - limit to that many photos
       const batchSize = this.maxPhotosToFetch > 0 ? this.maxPhotosToFetch : 100;
       if (photos.length > batchSize) {
-        Log.debug(`Limiting ${photos.length} photos to batch size ${batchSize}`);
+        Log.debug(
+          `Limiting ${photos.length} photos to batch size ${batchSize}`
+        );
         photos = photos.slice(0, batchSize);
       }
 
@@ -598,22 +751,22 @@ class SynologyPhotosClient {
       if (this.personIds.length > 0) {
         const personPhotoMap = new Map<number, number[]>();
         for (const photo of photos) {
-          const personId = (photo as PhotoItem & { personId?: number }).personId;
-          if (personId !== undefined) {
-            const unitId = photo.synologyId;
-            if (unitId !== undefined) {
-              if (!personPhotoMap.has(personId)) {
-                personPhotoMap.set(personId, []);
-              }
-              personPhotoMap.get(personId)!.push(unitId);
-            }
+          const { personId } = photo as PhotoItem & { personId?: number };
+          if (personId === undefined || photo.synologyId === undefined) {
+            continue;
           }
+          if (!personPhotoMap.has(personId)) {
+            personPhotoMap.set(personId, []);
+          }
+          personPhotoMap.get(personId)!.push(photo.synologyId);
         }
-        
+
         if (personPhotoMap.size > 0) {
           Log.debug('=== SYNOLOGY_PERSON_IDS to unit_id mapping ===');
           for (const [personId, unitIds] of personPhotoMap.entries()) {
-            Log.debug(`Person ID ${personId}: ${unitIds.length} photos with unit_ids [${unitIds.join(', ')}]`);
+            Log.debug(
+              `Person ID ${personId}: ${unitIds.length} photos with unit_ids [${unitIds.join(', ')}]`
+            );
           }
           Log.debug('=== End of mapping ===');
         }
@@ -684,7 +837,10 @@ class SynologyPhotosClient {
    * @param offset - Offset for pagination (default: 0)
    * @param checkForNewFirst - If true, fetch newest photos first (offset 0), then continue with offset
    */
-  async fetchPhotos(offset: number = 0, checkForNewFirst: boolean = false): Promise<PhotoItem[]> {
+  async fetchPhotos(
+    offset: number = 0,
+    checkForNewFirst: boolean = false
+  ): Promise<PhotoItem[]> {
     try {
       let photos: PhotoItem[] = [];
 
@@ -695,7 +851,10 @@ class SynologyPhotosClient {
         (this.geocodingIds && this.geocodingIds.length > 0);
 
       if (hasPersonalSpaceAlbums) {
-        photos = await this.fetchPhotosByPersonalSpaceAlbums(offset, checkForNewFirst);
+        photos = await this.fetchPhotosByPersonalSpaceAlbums(
+          offset,
+          checkForNewFirst
+        );
       } else if (this.tagIds && Object.keys(this.tagIds).length > 0) {
         photos = await this.fetchPhotosByTags();
       } else if (this.useSharedAlbum) {
@@ -960,10 +1119,7 @@ class SynologyPhotosClient {
    * Uses SYNO.Foto.Download API (version 2) for original files
    * Note: This method is kept for compatibility, but downloadOriginalPhoto() now handles parameter selection
    */
-  getOriginalPhotoUrl(
-    photoId: number,
-    spaceId: number | null = null
-  ): string {
+  getOriginalPhotoUrl(photoId: number, spaceId: number | null = null): string {
     let url: string;
 
     if (this.useSharedAlbum) {
@@ -1009,7 +1165,10 @@ class SynologyPhotosClient {
   async downloadOriginalPhoto(
     photoId: number,
     spaceId: number | null = null,
+    // Kept for call-site compatibility (ImageProcessor); unused in download URL
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- API compat
     filePath?: string,
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars -- API compat
     personId?: number
   ): Promise<Buffer | null> {
     try {
@@ -1028,15 +1187,19 @@ class SynologyPhotosClient {
           return null;
         }
         url = `${this.baseUrl}${this.photosApiPath}?api=${api}&version=1&method=download&unit_id=[${photoId}]&_sid=${sessionId}`;
-        
+
         // space_id is required for personal space (spaceId = 0)
         if (spaceId === 0 || spaceId === null) {
           url += `&space_id=0`;
         }
       }
 
-      Log.debug(`Downloading original photo via SYNO.Foto.Download: ${url.replace(/SynoToken=[^&]+/, 'SynoToken=***').replace(/_sid=[^&]+/, '_sid=***')}`);
-      
+      Log.debug(
+        `Downloading original photo via SYNO.Foto.Download: ${url
+          .replace(/SynoToken=[^&]+/u, 'SynoToken=***')
+          .replace(/_sid=[^&]+/u, '_sid=***')}`
+      );
+
       const response = await axios.get(url, {
         responseType: 'arraybuffer',
         timeout: 60000,
@@ -1106,7 +1269,7 @@ class SynologyPhotosClient {
     try {
       const api =
         spaceId === 1 ? 'SYNO.FotoTeam.Browse.Item' : 'SYNO.Foto.Browse.Item';
-      
+
       const params: Record<string, unknown> = {
         api,
         version: '1',
@@ -1130,7 +1293,7 @@ class SynologyPhotosClient {
       }
 
       Log.debug(`Fetching EXIF metadata for photo ${photoId} via API: ${api}`);
-      
+
       const response = await axios.get(`${this.baseUrl}${this.photosApiPath}`, {
         params,
         timeout: 10000
@@ -1166,8 +1329,8 @@ class SynologyPhotosClient {
     }
 
     // Store session state before logout to check if any session was active
-    const hadFileStationSession = !!this.sid;
-    const hadPhotoStationSession = !!this.photoSid;
+    const hadFileStationSession = Boolean(this.sid);
+    const hadPhotoStationSession = Boolean(this.photoSid);
 
     // Logout from FileStation session
     if (this.sid) {
@@ -1184,7 +1347,9 @@ class SynologyPhotosClient {
         });
         Log.debug('Logged out from FileStation session');
       } catch (error) {
-        Log.debug(`Error logging out from FileStation: ${(error as Error).message}`);
+        Log.debug(
+          `Error logging out from FileStation: ${(error as Error).message}`
+        );
       }
       this.sid = null;
     }
@@ -1204,7 +1369,9 @@ class SynologyPhotosClient {
         });
         Log.debug('Logged out from PhotoStation session');
       } catch (error) {
-        Log.debug(`Error logging out from PhotoStation: ${(error as Error).message}`);
+        Log.debug(
+          `Error logging out from PhotoStation: ${(error as Error).message}`
+        );
       }
       this.photoSid = null;
     }

@@ -1,0 +1,139 @@
+/**
+ * Shared playback / catalog types for the reliable-playback redesign.
+ * Lead-owned: Agents A–C must not change these without Lead coordination.
+ */
+
+/** Stable photo identity: namespace hash of NAS host + space + Synology unit id */
+export type PhotoKey = string;
+
+export type AlbumSourceKind =
+  | 'person'
+  | 'concept'
+  | 'geocoding'
+  | 'tag'
+  | 'album'
+  | 'shared';
+
+export interface CatalogEntry {
+  key: PhotoKey;
+  synologyId: number;
+  spaceId: number;
+  filename: string;
+  takenAt?: number;
+  indexedAt?: number;
+  thumbCacheKey?: string;
+  /** Source album descriptors that contributed this photo (for diagnostics) */
+  sources: string[];
+}
+
+export type ErrorReason =
+  | 'auth'
+  | 'session'
+  | 'param'
+  | 'transient'
+  | 'inconsistent';
+
+export type PageOutcome =
+  | {
+      kind: 'page';
+      rawCount: number;
+      items: CatalogEntry[];
+      skipped: number;
+      requestedLimit: number;
+      effectiveLimit: number;
+    }
+  | { kind: 'end'; rawCount: 0 }
+  | { kind: 'error'; reason: ErrorReason; code?: number; message?: string };
+
+export interface SourceStats {
+  source: string;
+  kind: AlbumSourceKind;
+  sourceId: number;
+  pages: number;
+  rawRecords: number;
+  filteredRecords: number;
+  duplicateRecords: number;
+}
+
+export type ScanStatus = 'complete' | 'partial' | 'failed' | 'inconsistent';
+
+export interface ScanResult {
+  status: ScanStatus;
+  entries: CatalogEntry[];
+  stats: SourceStats[];
+  fingerprint: string;
+  scannedAt: number;
+  /** Why the scan is not complete (for partial/failed/inconsistent) */
+  reason?: string;
+}
+
+export interface CatalogSnapshot {
+  schemaVersion: 1;
+  fingerprint: string;
+  scannedAt: number;
+  sourceNs: string;
+  entries: CatalogEntry[];
+  stats: SourceStats[];
+}
+
+export interface QuarantineEntry {
+  reason: string;
+  since: number;
+  attempts: number;
+}
+
+export interface PlaybackState {
+  schemaVersion: 1;
+  fingerprint: string;
+  cycleId: number;
+  pending: PhotoKey[];
+  displayed: PhotoKey[];
+  retries: Record<PhotoKey, number>;
+  quarantined: Record<PhotoKey, QuarantineEntry>;
+  lastDisplayed?: PhotoKey;
+  /** Bounded history for PREVIOUS (most-recent last) */
+  history: PhotoKey[];
+  inFlight?: {
+    key: PhotoKey;
+    token: string;
+    startedAt: number;
+  };
+}
+
+export interface PlaybackCounters {
+  catalogTotal: number;
+  successfullyDisplayed: number;
+  pending: number;
+  inFlight: number;
+  retryPending: number;
+  quarantined: number;
+  removed: number;
+  /** successfullyDisplayed / (catalogTotal - removed) */
+  playbackCoverage: number;
+  /** (successfullyDisplayed + quarantined) / (catalogTotal - removed) */
+  processingProgress: number;
+  unexpectedRepeats: number;
+  cycleId: number;
+}
+
+export interface DisplayAck {
+  token: string;
+  key?: PhotoKey;
+  path?: string;
+}
+
+export interface DisplayFailed {
+  token: string;
+  key?: PhotoKey;
+  path?: string;
+  reason?: string;
+}
+
+export const PLAYBACK_STATE_SCHEMA = 1 as const;
+export const CATALOG_SCHEMA = 1 as const;
+
+/** Default max retries before quarantine within a cycle */
+export const DEFAULT_MAX_RETRIES = 3;
+
+/** Bound PREVIOUS history length */
+export const DEFAULT_HISTORY_LIMIT = 50;

@@ -47,10 +47,12 @@ export const createFrontend = (
   overrides: Partial<ModuleConfig> = {}
 ): FrontendHarness => {
   // jsdom does not provide CSS.supports; ImageHandler needs it at construction
-  if (
-    typeof (globalThis as { CSS?: { supports: unknown } }).CSS === 'undefined'
-  ) {
-    (globalThis as { CSS: { supports: () => boolean } }).CSS = {
+  if (typeof (globalThis as unknown as { CSS?: unknown }).CSS === 'undefined') {
+    (
+      globalThis as unknown as {
+        CSS: { supports: (..._args: string[]) => boolean };
+      }
+    ).CSS = {
       supports: () => false
     };
   }

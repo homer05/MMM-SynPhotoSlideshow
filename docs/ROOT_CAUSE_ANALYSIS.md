@@ -1,6 +1,8 @@
-# Root Cause Analysis (Gate 1)
+# Root Cause Analysis
 
 Verified against the local baseline (`068543d`) with automated regression + evidence tests under `src/regression/`. No finding F01–F14 was refuted. Additional findings F15–F28 from the Gate 0/1 analysis remain.
+
+**Gate 2 status:** RC1–RC7 mandatory items listed in [GATE2_REVIEW.md](GATE2_REVIEW.md) are fixed in the new catalog ⊥ playback ⊥ ACK path. Legacy batch/`ImageListManager` code may still exist for `playbackStateEnabled=false` fallback; production default is reliable playback.
 
 ## Confirmed findings (with evidence)
 

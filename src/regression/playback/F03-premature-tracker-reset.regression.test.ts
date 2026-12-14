@@ -1,60 +1,45 @@
 /**
  * @jest-environment node
  *
- * F03 – prepareImageList() resets the whole shown tracker when the current
- * batch contains only already-shown images, even though the catalog is not
- * finished (other pages still have unseen photos).
+ * F03 – Cycle must not reset until pending is empty.
  */
+import PlaybackEngine from '../../backend/playback/PlaybackEngine';
+import type { CatalogSnapshot } from '../../backend/playback/types';
+import { makePhotoKey } from '../../backend/playback/photoKey';
 
-jest.mock('node:fs');
-jest.mock('../../backend/Logger');
+const NS = 'testhost0001';
 
-import FileSystem from 'node:fs';
-import ImageListManager from '../../backend/ImageListManager';
-import { regressionTest } from '../../test-utils/regression';
-import { MemoryTrackerFs, makePhotoItems, playbackConfig } from './helpers';
+const snapshotOf = (n: number): CatalogSnapshot => ({
+  schemaVersion: 1,
+  fingerprint: `fp-${n}`,
+  scannedAt: Date.now(),
+  sourceNs: NS,
+  entries: Array.from({ length: n }, (_, i) => ({
+    key: makePhotoKey(NS, 0, i + 1),
+    synologyId: i + 1,
+    spaceId: 0,
+    filename: `SYN_${i + 1}.jpg`,
+    sources: ['person:1']
+  })),
+  stats: []
+});
 
-describe('[F03] premature tracker reset', () => {
-  let tracker: MemoryTrackerFs;
-  let manager: ImageListManager;
-
-  beforeEach(() => {
-    jest.clearAllMocks();
-    tracker = new MemoryTrackerFs();
-    Object.assign(FileSystem, {
-      existsSync: tracker.existsSync,
-      readFileSync: tracker.readFileSync,
-      appendFileSync: tracker.appendFileSync,
-      writeFileSync: tracker.writeFileSync,
-      mkdirSync: tracker.mkdirSync
-    });
-    manager = new ImageListManager();
-  });
-
-  regressionTest(
-    '[REGRESSION][F03] prepareImageList does not wipe the tracker when a single page is exhausted',
-    () => {
-      const config = playbackConfig();
-      const page0 = makePhotoItems(10, 1);
-      // Mark every photo of page 0 as shown
-      tracker.content = `${page0.map((p) => `${p.synologyId}|${p.path}`).join('\n')}\n`;
-
-      manager.prepareImageList(page0, config, false);
-
-      expect(tracker.lines()).toHaveLength(10);
-      expect(manager.getList()).toHaveLength(0);
+describe('[F03] premature cycle reset (fixed)', () => {
+  test('[FIXED][F03] startNextCycle only after cycle complete', () => {
+    const engine = new PlaybackEngine({ rng: () => 0 });
+    engine.startNewCycle(snapshotOf(5));
+    engine.beginDisplay('t0');
+    engine.acknowledge('t0');
+    expect(engine.isCycleComplete()).toBe(false);
+    expect(engine.getState().cycleId).toBe(1);
+    while (!engine.isCycleComplete()) {
+      const t = `t${engine.getState().displayed.length}`;
+      engine.beginDisplay(t);
+      engine.acknowledge(t);
     }
-  );
-
-  test('[EVIDENCE][F03] when a page is fully shown the tracker is wiped and the page is reused', () => {
-    const config = playbackConfig();
-    const page0 = makePhotoItems(10, 1);
-    tracker.content = `${page0.map((p) => `${p.synologyId}|${p.path}`).join('\n')}\n`;
-
-    const result = manager.prepareImageList(page0, config, false);
-
-    expect(tracker.lines()).toHaveLength(0);
-    expect(result).toHaveLength(10);
-    expect(manager.getList()).toHaveLength(10);
+    engine.startNextCycle();
+    expect(engine.getState().cycleId).toBe(2);
+    expect(engine.getState().displayed).toHaveLength(0);
+    expect(engine.getState().pending).toHaveLength(5);
   });
 });

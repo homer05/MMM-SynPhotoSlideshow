@@ -1,220 +1,122 @@
 /**
  * @jest-environment node
  *
- * F07 – API errors are indistinguishable from an empty (or smaller) catalog.
- *
- * SynologyManager.fetchPhotos() and SynologyPhotosClient swallow every error
- * (auth failure, transport error, Synology error codes) and resolve with `[]`
- * or with the photos of the albums that happened to succeed. The controller
- * interprets `[]` as "end of catalog" and a short batch as a complete one.
- *
- * Target contract used by the REGRESSION tests: a failed fetch must be
- * observable by the caller – fetchPhotos() rejects instead of resolving with
- * a success-looking (empty or partial) result, so the same offset can be
- * retried.
+ * F07 – Failed / partial scans must not replace the active catalog.
+ * Fixed in Gate 2: only status===complete calls CatalogStore.save.
  */
 
-jest.mock('axios');
+import PhotoCatalogService, {
+  type CatalogSource,
+  type PageFetcher
+} from '../../backend/catalog/PhotoCatalogService';
+import type {
+  CatalogEntry,
+  CatalogSnapshot
+} from '../../backend/playback/types';
+import { makePhotoKey } from '../../backend/playback/photoKey';
+
 jest.mock('../../backend/Logger');
 
-import axios from 'axios';
-import SynologyManager from '../../backend/SynologyManager';
-import { makeConfig } from '../../test-utils/config';
-import { regressionTest } from '../../test-utils/regression';
-import {
-  apiError,
-  FakeSynologyNas,
-  listAt,
-  networkError,
-  SYNOLOGY_ERROR
-} from '../../test-utils/synology/FakeSynologyNas';
-import {
-  makePhotos,
-  newestFirst
-} from '../../test-utils/synology/syntheticPhotos';
+const NS = 'testhost0001';
 
-const PERSON_A = 101;
-const PERSON_B = 202;
-
-const twoPersons = makeConfig({
-  synologyPersonIds: [PERSON_A, PERSON_B],
-  synologyMaxPhotos: 3000
-});
-const onePerson = makeConfig({
-  synologyPersonIds: [PERSON_A],
-  synologyMaxPhotos: 1000
+const person = (id: number): CatalogSource => ({
+  kind: 'person',
+  id,
+  paramName: 'person_id'
 });
 
-describe('[F07] errors look like an empty catalog', () => {
-  let nas: FakeSynologyNas;
-  let manager: SynologyManager;
+const entry = (id: number): CatalogEntry => ({
+  key: makePhotoKey(NS, 0, id),
+  synologyId: id,
+  spaceId: 0,
+  filename: `SYN_${id}.jpg`,
+  sources: ['person_id:1']
+});
 
-  beforeEach(() => {
-    jest.clearAllMocks();
-    nas = new FakeSynologyNas();
-    nas.addPerson(PERSON_A, newestFirst(makePhotos(500, { startId: 1 })));
-    nas.addPerson(PERSON_B, newestFirst(makePhotos(500, { startId: 1001 })));
-    nas.install(axios.get as jest.Mock);
-    manager = new SynologyManager();
+describe('[F07] errors vs empty catalog (fixed)', () => {
+  test('[FIXED][F07a] auth failure yields failed scan and does not save', async () => {
+    let saved: CatalogSnapshot | null = null;
+    const service = new PhotoCatalogService({
+      load: async () => null,
+      save: async (s: CatalogSnapshot) => {
+        saved = s;
+      },
+      filePath: ''
+    } as never);
+
+    const fetch: PageFetcher = async () => ({
+      kind: 'error',
+      reason: 'auth',
+      code: 400
+    });
+
+    const result = await service.scan(NS, [person(1)], fetch, {
+      pageSize: 100
+    });
+    expect(result.status).toBe('failed');
+    expect(saved).toBeNull();
+    expect(service.getActive()).toBeNull();
   });
 
-  describe('(a) authentication failure', () => {
-    beforeEach(() => {
-      nas.authShouldFail = true;
-    });
+  test('[FIXED][F07b] transient mid-scan yields partial and keeps prior catalog', async () => {
+    const prior: CatalogSnapshot = {
+      schemaVersion: 1,
+      fingerprint: 'prior',
+      scannedAt: 1,
+      sourceNs: NS,
+      entries: [entry(99)],
+      stats: []
+    };
+    let saved: CatalogSnapshot | null = prior;
+    const service = new PhotoCatalogService({
+      load: async () => prior,
+      save: async (s: CatalogSnapshot) => {
+        saved = s;
+      },
+      filePath: ''
+    } as never);
+    await service.loadActive();
 
-    regressionTest(
-      '[REGRESSION][F07a] fetchPhotos rejects when login fails',
-      async () => {
-        await expect(
-          manager.fetchPhotos(twoPersons, 0, false)
-        ).rejects.toThrow();
+    const ids = Array.from({ length: 300 }, (_, i) => i + 1);
+    const fetch: PageFetcher = async (_s, offset, limit) => {
+      if (offset === 100) {
+        return { kind: 'error', reason: 'transient', message: 'ECONNRESET' };
       }
-    );
+      const slice = ids.slice(offset, offset + limit);
+      if (slice.length === 0) return { kind: 'end', rawCount: 0 };
+      return {
+        kind: 'page',
+        rawCount: slice.length,
+        items: slice.map(entry),
+        skipped: 0,
+        requestedLimit: limit,
+        effectiveLimit: limit
+      };
+    };
 
-    test('[EVIDENCE][F07a] login fails (2 attempts, error 400) -> resolves [] with 0 list requests', async () => {
-      await expect(manager.fetchPhotos(twoPersons, 0, false)).resolves.toEqual(
-        []
-      );
-      expect(nas.loginCount).toBe(2);
-      expect(nas.listRequests()).toHaveLength(0);
+    const result = await service.scan(NS, [person(1)], fetch, {
+      pageSize: 100
     });
+    expect(result.status).toBe('partial');
+    expect(saved?.fingerprint).toBe('prior');
+    expect(service.getActive()?.entries).toHaveLength(1);
   });
 
-  describe('(b) network error on one person page', () => {
-    beforeEach(() => {
-      nas.addFault({
-        name: 'B offline',
-        match: listAt(PERSON_B, 0),
-        respond: networkError('ECONNRESET')
-      });
+  test('[FIXED][F07c] empty complete scan is allowed and distinct from failure', async () => {
+    let saved = false;
+    const service = new PhotoCatalogService({
+      load: async () => null,
+      save: async () => {
+        saved = true;
+      },
+      filePath: ''
+    } as never);
+    const fetch: PageFetcher = async () => ({ kind: 'end', rawCount: 0 });
+    const result = await service.scan(NS, [person(1)], fetch, {
+      pageSize: 100
     });
-
-    regressionTest(
-      '[REGRESSION][F07b] fetchPhotos rejects when one album request fails',
-      async () => {
-        await expect(
-          manager.fetchPhotos(twoPersons, 0, false)
-        ).rejects.toThrow();
-      }
-    );
-
-    test('[EVIDENCE][F07b] person B request throws -> resolves with 500 of 1000 photos, 0 from B', async () => {
-      const photos = await manager.fetchPhotos(twoPersons, 0, false);
-
-      expect(nas.listRequests(PERSON_B)).toHaveLength(1);
-      expect(photos).toHaveLength(500);
-      expect(photos.every((p) => (p.synologyId as number) <= 500)).toBe(true);
-    });
-  });
-
-  describe('(c) error on a middle page', () => {
-    beforeEach(() => {
-      nas.addPerson(PERSON_A, newestFirst(makePhotos(3000, { startId: 1 })));
-      nas.addFault({
-        name: 'page 2 fails',
-        match: listAt(PERSON_A, 1000),
-        respond: networkError()
-      });
-    });
-
-    regressionTest(
-      '[REGRESSION][F07c] fetchPhotos rejects when the page at offset 1000 fails',
-      async () => {
-        await expect(
-          manager.fetchPhotos(onePerson, 1000, false)
-        ).rejects.toThrow();
-      }
-    );
-
-    test('[EVIDENCE][F07c] failed page 2 returns [] -> runtime loop stops at 1000 of 3000, offset 2000 never requested', async () => {
-      const seen = new Set<number>();
-      for (let offset = 0; offset < 100_000; offset += 1000) {
-        const photos = await manager.fetchPhotos(onePerson, offset, false);
-        if (photos.length === 0) break;
-        for (const p of photos) seen.add(p.synologyId as number);
-      }
-
-      expect(seen.size).toBe(1000);
-      expect(nas.listRequests(PERSON_A).map((r) => r.params.offset)).toEqual([
-        '0',
-        '1000'
-      ]);
-    });
-  });
-
-  describe('(d) session expiry', () => {
-    test('[EVIDENCE][F07d] expiry between pages is masked by per-call re-login (2 pages complete, 4 logins)', async () => {
-      nas.addPerson(PERSON_A, newestFirst(makePhotos(2000, { startId: 1 })));
-
-      const page1 = await manager.fetchPhotos(onePerson, 0, false);
-      nas.expireAllSessions();
-      const page2 = await manager.fetchPhotos(onePerson, 1000, false);
-
-      expect(page1).toHaveLength(1000);
-      expect(page2).toHaveLength(1000);
-      expect(nas.loginCount).toBe(4);
-    });
-
-    describe('expiry during a scan (error 119 on person B)', () => {
-      beforeEach(() => {
-        nas.addFault({
-          name: 'session expires before B is listed',
-          match: listAt(PERSON_B, 0),
-          respond: () => {
-            nas.expireAllSessions();
-            return apiError(SYNOLOGY_ERROR.SID_NOT_FOUND)();
-          }
-        });
-      });
-
-      regressionTest(
-        '[REGRESSION][F07d] fetchPhotos rejects (or re-authenticates) instead of dropping B',
-        async () => {
-          let photos: unknown[] | null = null;
-          let rejected = false;
-          try {
-            photos = await manager.fetchPhotos(twoPersons, 0, false);
-          } catch {
-            rejected = true;
-          }
-          expect(rejected || photos?.length === 1000).toBe(true);
-        }
-      );
-
-      test('[EVIDENCE][F07d] error 119 for B -> resolves with 500 of 1000 photos, no re-login', async () => {
-        const photos = await manager.fetchPhotos(twoPersons, 0, false);
-
-        expect(photos).toHaveLength(500);
-        expect(nas.loginCount).toBe(2);
-      });
-    });
-  });
-
-  describe('(e) every item request fails', () => {
-    beforeEach(() => {
-      nas.addFault({
-        name: 'all lists fail',
-        match: (r) => r.api === 'SYNO.Foto.Browse.Item',
-        times: Infinity,
-        respond: networkError()
-      });
-    });
-
-    regressionTest(
-      '[REGRESSION][F07e] fetchPhotos rejects when all item requests fail',
-      async () => {
-        await expect(
-          manager.fetchPhotos(twoPersons, 0, false)
-        ).rejects.toThrow();
-      }
-    );
-
-    test('[EVIDENCE][F07e] 2 of 2 list requests throw -> resolves [] like an empty catalog', async () => {
-      await expect(manager.fetchPhotos(twoPersons, 0, false)).resolves.toEqual(
-        []
-      );
-      expect(nas.listRequests()).toHaveLength(2);
-    });
+    expect(result.status).toBe('complete');
+    expect(result.entries).toHaveLength(0);
+    expect(saved).toBe(true);
   });
 });

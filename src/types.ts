@@ -25,6 +25,17 @@ export interface ModuleConfig {
   synologyGeocodingIds: number[];
   synologyShareToken: string;
   synologyMaxPhotos: number;
+  /** API page size for catalog scans (defaults to synologyMaxPhotos when unset) */
+  synologyPageSize?: number;
+  /** Optional hard catalog cap; 0 = unlimited */
+  synologyCatalogLimit?: number;
+  catalogRefreshInterval?: number;
+  playbackStateEnabled?: boolean;
+  playbackDiagnosticsEnabled?: boolean;
+  playbackAckTimeout?: number;
+  dataDir?: string;
+  /** IR06: only import legacy tracker when explicitly enabled */
+  playbackImportLegacyTracker?: boolean;
   refreshImageListInterval: number;
   enableImageCache: boolean;
   imageCacheMaxSize: number;
@@ -80,6 +91,10 @@ export interface ImageInfo {
   data: string;
   index: number;
   total: number;
+  /** Playback token for display ACK (Gate 2) */
+  token?: string;
+  /** Stable photo key (Gate 2) */
+  key?: string;
   metadata?: {
     captureDate?: string; // ISO 8601 format
     captureTimestamp?: number; // Unix timestamp

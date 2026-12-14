@@ -1,86 +1,77 @@
 /**
  * @jest-environment node
  *
- * F05 – Error 120 fallback shrinks the page size but not the offset step.
- *
- * When the NAS rejects `limit=SYNOLOGY_MAX_PHOTOS` with error 120,
- * tryFetchPersonalSpaceAlbum() retries the same offset with `limit=500`.
- * The caller still advances the offset by SYNOLOGY_MAX_PHOTOS (3000), so
- * 2500 of every 3000 photos are never requested.
+ * F05 – Error 120 must shrink page size at the SAME offset (advance by rawCount).
+ * Fixed in Gate 2 via PhotoCatalogService.scanOnce.
  */
 
-jest.mock('axios');
+import PhotoCatalogService, {
+  type CatalogSource,
+  type PageFetcher
+} from '../../backend/catalog/PhotoCatalogService';
+import type { CatalogEntry, PageOutcome } from '../../backend/playback/types';
+import { makePhotoKey } from '../../backend/playback/photoKey';
+
 jest.mock('../../backend/Logger');
 
-import axios from 'axios';
-import SynologyManager from '../../backend/SynologyManager';
-import { makeConfig } from '../../test-utils/config';
-import { regressionTest } from '../../test-utils/regression';
-import { FakeSynologyNas } from '../../test-utils/synology/FakeSynologyNas';
-import {
-  makePhotos,
-  newestFirst
-} from '../../test-utils/synology/syntheticPhotos';
+const NS = 'testhost0001';
+const TOTAL = 600;
 
-const PERSON = 101;
-const BATCH = 3000;
-const TOTAL = 6000;
-
-const config = makeConfig({
-  synologyPersonIds: [PERSON],
-  synologyMaxPhotos: BATCH
+const person = (id: number): CatalogSource => ({
+  kind: 'person',
+  id,
+  paramName: 'person_id'
 });
 
-const collectAllPagesLikeRuntime = async (): Promise<Set<number>> => {
-  const manager = new SynologyManager();
-  const seen = new Set<number>();
-  for (let offset = 0; offset < 100 * BATCH; offset += BATCH) {
-    const photos = await manager.fetchPhotos(config, offset, false);
-    if (photos.length === 0) break;
-    for (const photo of photos) seen.add(photo.synologyId as number);
-  }
-  return seen;
-};
+const entry = (id: number): CatalogEntry => ({
+  key: makePhotoKey(NS, 0, id),
+  synologyId: id,
+  spaceId: 0,
+  filename: `SYN_${id}.jpg`,
+  sources: ['person_id:1']
+});
 
-describe('[F05] error 120 limit fallback', () => {
-  let nas: FakeSynologyNas;
+describe('[F05] error 120 limit fallback (fixed)', () => {
+  test('[FIXED][F05] all photos reachable when NAS caps limit (shrink at same offset)', async () => {
+    const ids = Array.from({ length: TOTAL }, (_, i) => i + 1);
+    let paramFired = false;
+    const offsets: number[] = [];
+    const limits: number[] = [];
 
-  beforeEach(() => {
-    jest.clearAllMocks();
-    nas = new FakeSynologyNas({ maxLimit: 500 });
-    nas.addPerson(PERSON, newestFirst(makePhotos(TOTAL, { startId: 1 })));
-    nas.install(axios.get as jest.Mock);
-  });
+    const fetch: PageFetcher = async (_source, offset, limit) => {
+      offsets.push(offset);
+      limits.push(limit);
+      if (!paramFired && limit > 100) {
+        paramFired = true;
+        return { kind: 'error', reason: 'param', code: 120 } as PageOutcome;
+      }
+      const slice = ids.slice(offset, offset + limit);
+      if (slice.length === 0) return { kind: 'end', rawCount: 0 };
+      return {
+        kind: 'page',
+        rawCount: slice.length,
+        items: slice.map(entry),
+        skipped: 0,
+        requestedLimit: limit,
+        effectiveLimit: limit
+      };
+    };
 
-  regressionTest(
-    '[REGRESSION][F05] all 6000 photos are reachable when the NAS caps limit at 500',
-    async () => {
-      const seen = await collectAllPagesLikeRuntime();
-      expect(seen.size).toBe(TOTAL);
-    }
-  );
+    const service = new PhotoCatalogService({
+      load: async () => null,
+      save: async () => undefined,
+      filePath: ''
+    } as never);
 
-  test('[EVIDENCE][F05] only 1000 of 6000 photos are reachable, 5000 skipped', async () => {
-    const seen = await collectAllPagesLikeRuntime();
+    const result = await service.scan(NS, [person(1)], fetch, {
+      pageSize: 200
+    });
 
-    expect(seen.size).toBe(1000);
-    // Reached: ids 5501..6000 (offset 0, limit 500) and 2501..3000 (offset 3000, limit 500)
-    const reached = [...seen].sort((a, b) => a - b);
-    expect(reached[0]).toBe(2501);
-    expect(reached[499]).toBe(3000);
-    expect(reached[500]).toBe(5501);
-    expect(reached[999]).toBe(6000);
-
-    const pages = nas
-      .listRequests(PERSON)
-      .map((r) => `${r.params.offset}/${r.params.limit}`);
-    expect(pages).toEqual([
-      '0/3000',
-      '0/500',
-      '3000/3000',
-      '3000/500',
-      '6000/3000',
-      '6000/500'
-    ]);
+    expect(result.status).toBe('complete');
+    expect(result.entries).toHaveLength(TOTAL);
+    expect(limits[0]).toBe(200);
+    expect(limits[1]).toBe(100);
+    expect(offsets[0]).toBe(0);
+    expect(offsets[1]).toBe(0);
   });
 });

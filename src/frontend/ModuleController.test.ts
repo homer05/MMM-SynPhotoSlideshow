@@ -3,6 +3,8 @@
  * @description Unit tests for ModuleController
  */
 
+/* eslint-disable max-classes-per-file -- Image capture doubles use local subclasses */
+
 import { jest, describe, it, expect, beforeEach } from '@jest/globals';
 import ModuleController from './ModuleController';
 import type { ModuleConfig, ImageInfo } from '../types';
@@ -486,21 +488,53 @@ describe('ModuleController', () => {
 
     it('should handle BACKGROUNDSLIDESHOW_URL with url', () => {
       const payload = { url: 'http://example.com/image.jpg', resume: false };
-
-      controller.socketNotificationReceived('BACKGROUNDSLIDESHOW_URL', payload);
-
-      expect(mockCallbacks.sendSocketNotification).toHaveBeenCalled();
+      const images: HTMLImageElement[] = [];
+      const OriginalImage = globalThis.Image;
+      globalThis.Image = class extends OriginalImage {
+        constructor(width?: number, height?: number) {
+          super(width, height);
+          images.push(this);
+        }
+      } as typeof Image;
+      try {
+        controller.getDom();
+        controller.socketNotificationReceived(
+          'BACKGROUNDSLIDESHOW_URL',
+          payload
+        );
+        expect(images.length).toBeGreaterThan(0);
+        (images[0].onload as (ev: Event) => void)(new Event('load'));
+        expect(mockCallbacks.sendSocketNotification).toHaveBeenCalledWith(
+          'BACKGROUNDSLIDESHOW_IMAGE_UPDATED',
+          expect.objectContaining({ path: payload.url })
+        );
+      } finally {
+        globalThis.Image = OriginalImage;
+      }
     });
 
     it('should handle BACKGROUNDSLIDESHOW_URLS with urls array', () => {
       const payload = { urls: ['url1.jpg', 'url2.jpg'] };
-
-      controller.socketNotificationReceived(
-        'BACKGROUNDSLIDESHOW_URLS',
-        payload
-      );
-
-      expect(mockCallbacks.sendSocketNotification).toHaveBeenCalled();
+      const images: HTMLImageElement[] = [];
+      const OriginalImage = globalThis.Image;
+      globalThis.Image = class extends OriginalImage {
+        constructor(width?: number, height?: number) {
+          super(width, height);
+          images.push(this);
+        }
+      } as typeof Image;
+      try {
+        controller.getDom();
+        controller.socketNotificationReceived(
+          'BACKGROUNDSLIDESHOW_URLS',
+          payload
+        );
+        expect(images.length).toBeGreaterThan(0);
+        (images[0].onload as (ev: Event) => void)(new Event('load'));
+        expect(mockCallbacks.sendSocketNotification).toHaveBeenCalled();
+      } finally {
+        globalThis.Image = OriginalImage;
+      }
     });
   });
 
@@ -561,21 +595,37 @@ describe('ModuleController', () => {
       );
     });
 
-    it('should send IMAGE_UPDATED notification', () => {
+    it('should send IMAGE_UPDATED notification after onload', () => {
       const imageInfo: ImageInfo = {
         identifier: 'test-module',
         path: 'test.jpg',
         data: 'data:image/jpeg;base64,test',
         index: 1,
-        total: 1
+        total: 1,
+        token: 'tok-test'
       };
-
-      controller.displayImage(imageInfo);
-
-      expect(mockCallbacks.sendSocketNotification).toHaveBeenCalledWith(
-        'BACKGROUNDSLIDESHOW_IMAGE_UPDATED',
-        { url: 'test.jpg' }
-      );
+      const images: HTMLImageElement[] = [];
+      const OriginalImage = globalThis.Image;
+      globalThis.Image = class extends OriginalImage {
+        constructor(width?: number, height?: number) {
+          super(width, height);
+          images.push(this);
+        }
+      } as typeof Image;
+      try {
+        controller.displayImage(imageInfo);
+        expect(mockCallbacks.sendSocketNotification).not.toHaveBeenCalledWith(
+          'BACKGROUNDSLIDESHOW_IMAGE_UPDATED',
+          expect.anything()
+        );
+        (images[0].onload as (ev: Event) => void)(new Event('load'));
+        expect(mockCallbacks.sendSocketNotification).toHaveBeenCalledWith(
+          'BACKGROUNDSLIDESHOW_IMAGE_UPDATED',
+          expect.objectContaining({ path: 'test.jpg', token: 'tok-test' })
+        );
+      } finally {
+        globalThis.Image = OriginalImage;
+      }
     });
   });
 
@@ -585,12 +635,25 @@ describe('ModuleController', () => {
     });
 
     it('should display specific image when imageToDisplay is provided', () => {
-      controller.updateImage(false, 'http://example.com/test.jpg');
-
-      expect(mockCallbacks.sendSocketNotification).toHaveBeenCalledWith(
-        'BACKGROUNDSLIDESHOW_IMAGE_UPDATED',
-        expect.any(Object)
-      );
+      const images: HTMLImageElement[] = [];
+      const OriginalImage = globalThis.Image;
+      globalThis.Image = class extends OriginalImage {
+        constructor(width?: number, height?: number) {
+          super(width, height);
+          images.push(this);
+        }
+      } as typeof Image;
+      try {
+        controller.getDom();
+        controller.updateImage(false, 'http://example.com/test.jpg');
+        (images[0].onload as (ev: Event) => void)(new Event('load'));
+        expect(mockCallbacks.sendSocketNotification).toHaveBeenCalledWith(
+          'BACKGROUNDSLIDESHOW_IMAGE_UPDATED',
+          expect.objectContaining({ path: 'http://example.com/test.jpg' })
+        );
+      } finally {
+        globalThis.Image = OriginalImage;
+      }
     });
 
     it('should request next image when no images in list', () => {
@@ -610,11 +673,27 @@ describe('ModuleController', () => {
     });
 
     it('should handle local image list', () => {
-      // Populate image list through updateImageListWithArray
-      controller.updateImageListWithArray(['img1.jpg', 'img2.jpg', 'img3.jpg']);
-
-      // Verify updateImage was called (through updateImageListWithArray)
-      expect(mockCallbacks.sendSocketNotification).toHaveBeenCalled();
+      const images: HTMLImageElement[] = [];
+      const OriginalImage = globalThis.Image;
+      globalThis.Image = class extends OriginalImage {
+        constructor(width?: number, height?: number) {
+          super(width, height);
+          images.push(this);
+        }
+      } as typeof Image;
+      try {
+        controller.getDom();
+        controller.updateImageListWithArray([
+          'img1.jpg',
+          'img2.jpg',
+          'img3.jpg'
+        ]);
+        expect(images.length).toBeGreaterThan(0);
+        (images[0].onload as (ev: Event) => void)(new Event('load'));
+        expect(mockCallbacks.sendSocketNotification).toHaveBeenCalled();
+      } finally {
+        globalThis.Image = OriginalImage;
+      }
     });
   });
 
@@ -625,19 +704,42 @@ describe('ModuleController', () => {
 
     it('should update image list and reset index', () => {
       const urls = ['img1.jpg', 'img2.jpg', 'img3.jpg'];
-
-      controller.updateImageListWithArray(urls);
-
-      // Should trigger updateImage which sends notification
-      expect(mockCallbacks.sendSocketNotification).toHaveBeenCalled();
+      const images: HTMLImageElement[] = [];
+      const OriginalImage = globalThis.Image;
+      globalThis.Image = class extends OriginalImage {
+        constructor(width?: number, height?: number) {
+          super(width, height);
+          images.push(this);
+        }
+      } as typeof Image;
+      try {
+        controller.getDom();
+        controller.updateImageListWithArray(urls);
+        (images[0].onload as (ev: Event) => void)(new Event('load'));
+        expect(mockCallbacks.sendSocketNotification).toHaveBeenCalled();
+      } finally {
+        globalThis.Image = OriginalImage;
+      }
     });
 
     it('should call updateImage after setting list', () => {
       const urls = ['img1.jpg', 'img2.jpg'];
-
-      controller.updateImageListWithArray(urls);
-
-      expect(mockCallbacks.sendSocketNotification).toHaveBeenCalled();
+      const images: HTMLImageElement[] = [];
+      const OriginalImage = globalThis.Image;
+      globalThis.Image = class extends OriginalImage {
+        constructor(width?: number, height?: number) {
+          super(width, height);
+          images.push(this);
+        }
+      } as typeof Image;
+      try {
+        controller.getDom();
+        controller.updateImageListWithArray(urls);
+        (images[0].onload as (ev: Event) => void)(new Event('load'));
+        expect(mockCallbacks.sendSocketNotification).toHaveBeenCalled();
+      } finally {
+        globalThis.Image = OriginalImage;
+      }
     });
   });
 
@@ -784,12 +886,27 @@ describe('ModuleController', () => {
     });
 
     it('should handle BACKGROUNDSLIDESHOW_URL with resume', () => {
-      controller.resume(); // Start timer first
+      controller.resume();
       const payload = { url: 'http://example.com/image.jpg', resume: true };
-
-      controller.socketNotificationReceived('BACKGROUNDSLIDESHOW_URL', payload);
-
-      expect(mockCallbacks.sendSocketNotification).toHaveBeenCalled();
+      const images: HTMLImageElement[] = [];
+      const OriginalImage = globalThis.Image;
+      globalThis.Image = class extends OriginalImage {
+        constructor(width?: number, height?: number) {
+          super(width, height);
+          images.push(this);
+        }
+      } as typeof Image;
+      try {
+        controller.getDom();
+        controller.socketNotificationReceived(
+          'BACKGROUNDSLIDESHOW_URL',
+          payload
+        );
+        (images[0].onload as (ev: Event) => void)(new Event('load'));
+        expect(mockCallbacks.sendSocketNotification).toHaveBeenCalled();
+      } finally {
+        globalThis.Image = OriginalImage;
+      }
     });
 
     it('should handle BACKGROUNDSLIDESHOW_URL without url', () => {

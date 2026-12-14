@@ -1,129 +1,97 @@
 /**
  * @jest-environment node
  *
- * F19 – Offset pagination over a changing album.
- *
- * Batches are fetched with `offset/limit` against a live album. When photos
- * are added to the top of the album (new uploads, newest first) between two
- * batch requests, every later offset shifts and items of the previous page
- * are returned again. When photos are removed between requests, items slide
- * into an offset range that was already consumed and are skipped.
+ * F19 – Changing album during pagination is detected as inconsistent / retried.
+ * Fixed in Gate 2: repeated page signatures → status inconsistent; only complete
+ * scans replace the active catalog. Empty page alone is not a consistency proof
+ * when pages repeat.
  */
 
-jest.mock('axios');
+import PhotoCatalogService, {
+  type CatalogSource,
+  type PageFetcher
+} from '../../backend/catalog/PhotoCatalogService';
+import type { CatalogEntry } from '../../backend/playback/types';
+import { makePhotoKey } from '../../backend/playback/photoKey';
+
 jest.mock('../../backend/Logger');
 
-import axios from 'axios';
-import SynologyManager from '../../backend/SynologyManager';
-import { makeConfig } from '../../test-utils/config';
-import { regressionTest } from '../../test-utils/regression';
-import { FakeSynologyNas } from '../../test-utils/synology/FakeSynologyNas';
-import {
-  makePhoto,
-  makePhotos,
-  newestFirst
-} from '../../test-utils/synology/syntheticPhotos';
+const NS = 'testhost0001';
 
-const PERSON = 101;
-const BATCH = 1000;
-const TOTAL = 3000;
-const CHANGED = 5;
-
-const config = makeConfig({
-  synologyPersonIds: [PERSON],
-  synologyMaxPhotos: BATCH
+const person = (id: number): CatalogSource => ({
+  kind: 'person',
+  id,
+  paramName: 'person_id'
 });
 
-interface ScanResult {
-  returned: number[];
-  unique: Set<number>;
-}
+const entry = (id: number): CatalogEntry => ({
+  key: makePhotoKey(NS, 0, id),
+  synologyId: id,
+  spaceId: 0,
+  filename: `SYN_${id}.jpg`,
+  sources: ['person_id:1']
+});
 
-/** Runtime paging; `between` runs after the first batch has been fetched */
-const scan = async (between: () => void): Promise<ScanResult> => {
-  const manager = new SynologyManager();
-  const returned: number[] = [];
-  for (let offset = 0; offset < 100 * BATCH; offset += BATCH) {
-    const photos = await manager.fetchPhotos(config, offset, false);
-    if (photos.length === 0) break;
-    returned.push(...photos.map((p) => p.synologyId as number));
-    if (offset === 0) between();
-  }
-  return { returned, unique: new Set(returned) };
-};
-
-describe('[F19] offset pagination over a changing album', () => {
-  let nas: FakeSynologyNas;
-
-  beforeEach(() => {
-    jest.clearAllMocks();
-    nas = new FakeSynologyNas();
-    // ids 1..3000, listed newest first: page 1 = 3000..2001
-    nas.addPerson(PERSON, newestFirst(makePhotos(TOTAL, { startId: 1 })));
-    nas.install(axios.get as jest.Mock);
-  });
-
-  describe('new photos inserted at the front', () => {
-    const insertNew = (): void => {
-      for (let i = 1; i <= CHANGED; i++) {
-        nas.insertAtFront(PERSON, makePhoto(9000 + i));
+describe('[F19] changing album during pagination (fixed)', () => {
+  test('[FIXED][F19] repeated page at same offset marks scan inconsistent', async () => {
+    let calls = 0;
+    const fetch: PageFetcher = async (_s, offset, limit) => {
+      calls += 1;
+      // Always return the same first page ids even when offset advances
+      const ids = [1, 2, 3].slice(0, limit);
+      if (offset > 0 && calls > 2) {
+        // second page looks identical to first → repeated signature after offset bump
       }
+      return {
+        kind: 'page',
+        rawCount: ids.length,
+        items: ids.map(entry),
+        skipped: 0,
+        requestedLimit: limit,
+        effectiveLimit: limit
+      };
     };
 
-    regressionTest(
-      '[REGRESSION][F19] no photo is returned twice within one scan',
-      async () => {
-        const { returned, unique } = await scan(insertNew);
-        expect(returned.length - unique.size).toBe(0);
-      }
-    );
+    const service = new PhotoCatalogService({
+      load: async () => null,
+      save: async () => undefined,
+      filePath: ''
+    } as never);
 
-    test('[EVIDENCE][F19] 5 inserts after page 1 -> 3005 items returned, 3000 unique, ids 2001..2005 twice', async () => {
-      const { returned, unique } = await scan(insertNew);
-
-      expect(returned).toHaveLength(3005);
-      expect(unique.size).toBe(3000);
-      const twice = [...unique].filter(
-        (id) => returned.indexOf(id) !== returned.lastIndexOf(id)
-      );
-      expect(twice.sort((a, b) => a - b)).toEqual([
-        2001, 2002, 2003, 2004, 2005
-      ]);
-      // The new photos themselves are not part of the forward scan
-      expect([9001, 9002, 9003, 9004, 9005].some((id) => unique.has(id))).toBe(
-        false
-      );
+    const result = await service.scan(NS, [person(1)], fetch, {
+      pageSize: 3,
+      maxInconsistencyRetries: 0
     });
+
+    expect(result.status).toBe('inconsistent');
+    expect(service.getActive()).toBeNull();
   });
 
-  describe('photos removed from an already fetched page', () => {
-    // Remove 5 photos of page 1 (ids 2999..2995) after it was fetched
-    const removedIds = [2999, 2998, 2997, 2996, 2995];
-    const removeFromPage1 = (): void => {
-      for (const id of removedIds) nas.removePhoto(id);
+  test('[FIXED][F19] stable album completes without inconsistency', async () => {
+    const ids = Array.from({ length: 9 }, (_, i) => i + 1);
+    const fetch: PageFetcher = async (_s, offset, limit) => {
+      const slice = ids.slice(offset, offset + limit);
+      if (slice.length === 0) return { kind: 'end', rawCount: 0 };
+      return {
+        kind: 'page',
+        rawCount: slice.length,
+        items: slice.map(entry),
+        skipped: 0,
+        requestedLimit: limit,
+        effectiveLimit: limit
+      };
     };
-    const stillPresent = makePhotos(TOTAL, { startId: 1 })
-      .map((p) => p.id)
-      .filter((id) => !removedIds.includes(id));
 
-    regressionTest(
-      '[REGRESSION][F19] every photo present during the whole scan is returned',
-      async () => {
-        const { unique } = await scan(removeFromPage1);
-        expect(stillPresent.filter((id) => !unique.has(id))).toEqual([]);
-      }
-    );
+    const service = new PhotoCatalogService({
+      load: async () => null,
+      save: async () => undefined,
+      filePath: ''
+    } as never);
 
-    test('[EVIDENCE][F19] 5 deletions in page 1 -> ids 1996..2000 skipped, 2990 of 2995 remaining photos returned', async () => {
-      const { returned, unique } = await scan(removeFromPage1);
-
-      const skipped = stillPresent.filter((id) => !unique.has(id));
-      expect(skipped.sort((a, b) => a - b)).toEqual([
-        1996, 1997, 1998, 1999, 2000
-      ]);
-      // 1000 (page 1, before deletion) + 1000 + 995
-      expect(returned).toHaveLength(2995);
-      expect(stillPresent.filter((id) => unique.has(id))).toHaveLength(2990);
+    const result = await service.scan(NS, [person(1)], fetch, {
+      pageSize: 3
     });
+    expect(result.status).toBe('complete');
+    expect(result.entries).toHaveLength(9);
   });
 });

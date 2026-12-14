@@ -28,8 +28,9 @@ The historical `Redesign` branch is fully merged into `main` (`git log main..Red
 | Node on PATH                  | Missing on the Windows dev PC                                                                                                                                               |
 | Portable Node                 | `v22.24.0` (checksum-verified) under `%LOCALAPPDATA%\node22-portable\`                                                                                                      |
 | npm                           | `10.9.9` (matches production intent; production reports Node 22.23.4 / npm 10.9.9)                                                                                          |
-| `npm ci`                      | **Failed**: lockfile out of sync – missing `exifr`, `exiftool-vendored` and transitive deps listed in `package.json` but not in `package-lock.json`                         |
-| Install used                  | `npm install --no-save --no-audit --no-fund` (lockfile left untouched)                                                                                                      |
+| `npm ci`                      | **Gate 2 fixed**: lockfile synced; `babel-jest@^30.2.0` aligned with Jest 30; `npm ci` succeeds (982 packages)                                                              |
+| Install used (Gate 0/1)       | Was `npm install --no-save` until IR01; Gate 2 uses `npm ci`                                                                                                                |
+| Native deps (Linux ARM64)     | `sharp` / `exiftool-vendored` need on-device (or arch-matched) `npm ci`; do not copy Windows `node_modules` to the Pi. `exifr` is pure JS.                                  |
 | `tsc --noEmit`                | **Pass** (exit 0)                                                                                                                                                           |
 | `rollup -c` (via postinstall) | **Pass** – produced `MMM-SynPhotoSlideshow.js`, `node_helper.js`, `SynPhotoSlideshow.css`                                                                                   |
 | Rollup warnings               | Legacy Sass JS API; missing Node shims / unresolved `node:*`, `axios`, `sharp`, `exiftool-vendored`, `node-cache` treated as externals (expected for the UMD helper bundle) |

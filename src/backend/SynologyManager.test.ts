@@ -421,13 +421,13 @@ describe('SynologyManager', () => {
       expect(manager.isInitialized()).toBe(true);
     });
 
-    it('should return true after authentication failure (client still initialized)', async () => {
+    it('should return false after authentication failure (client not kept)', async () => {
       mockClient.authenticate.mockResolvedValue(false);
 
       await manager.fetchPhotos(mockConfig as ModuleConfig);
 
-      // Client is initialized even if authentication fails
-      expect(manager.isInitialized()).toBe(true);
+      // Gate 2 ensureClient: failed auth clears the client (F13)
+      expect(manager.isInitialized()).toBe(false);
     });
   });
 
@@ -528,10 +528,9 @@ describe('SynologyManager', () => {
       mockClient.authenticate.mockResolvedValueOnce(false);
       const result1 = await manager.fetchPhotos(mockConfig as ModuleConfig);
       expect(result1).toEqual([]);
-      // Client is still initialized even though auth failed
-      expect(manager.isInitialized()).toBe(true);
+      expect(manager.isInitialized()).toBe(false);
 
-      // Second call succeeds
+      // Second call succeeds (ensureClient creates a fresh client)
       mockClient.authenticate.mockResolvedValueOnce(true);
       mockClient.findAlbum.mockResolvedValue(true);
       mockClient.fetchPhotos.mockResolvedValue(mockPhotos);

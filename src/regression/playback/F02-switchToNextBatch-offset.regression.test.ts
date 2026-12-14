@@ -1,59 +1,45 @@
 /**
  * @jest-environment node
  *
- * F02 – switchToNextBatch() takes over the preloaded batch but never updates
- * currentBatchOffset, so the next preload re-requests the same offset.
+ * F02 – Batch offset oscillation eliminated: full catalog shuffle bag.
  */
+import PlaybackEngine from '../../backend/playback/PlaybackEngine';
+import type { CatalogSnapshot } from '../../backend/playback/types';
+import { makePhotoKey } from '../../backend/playback/photoKey';
 
-jest.mock('node:fs');
-jest.mock('../../backend/Logger');
+const NS = 'testhost0001';
 
-import FileSystem from 'node:fs';
-import ImageListManager from '../../backend/ImageListManager';
-import { regressionTest } from '../../test-utils/regression';
-import { MemoryTrackerFs, makePhotoItems, playbackConfig } from './helpers';
+const snapshotOf = (ids: number[]): CatalogSnapshot => ({
+  schemaVersion: 1,
+  fingerprint: `fp-${ids.length}`,
+  scannedAt: Date.now(),
+  sourceNs: NS,
+  entries: ids.map((id) => ({
+    key: makePhotoKey(NS, 0, id),
+    synologyId: id,
+    spaceId: 0,
+    filename: `SYN_${id}.jpg`,
+    sources: ['person:1']
+  })),
+  stats: []
+});
 
-describe('[F02] switchToNextBatch does not update offset', () => {
-  let tracker: MemoryTrackerFs;
-  let manager: ImageListManager;
-
-  beforeEach(() => {
-    jest.clearAllMocks();
-    tracker = new MemoryTrackerFs();
-    Object.assign(FileSystem, {
-      existsSync: tracker.existsSync,
-      readFileSync: tracker.readFileSync,
-      appendFileSync: tracker.appendFileSync,
-      writeFileSync: tracker.writeFileSync,
-      mkdirSync: tracker.mkdirSync
-    });
-    manager = new ImageListManager();
-  });
-
-  regressionTest(
-    '[REGRESSION][F02] switchToNextBatch advances currentBatchOffset to the preloaded page',
-    () => {
-      const config = playbackConfig({ synologyMaxPhotos: 50 });
-      manager.prepareImageList(makePhotoItems(50, 1), config, false);
-      manager.setCurrentBatchOffset(0);
-      manager.prepareImageList(makePhotoItems(50, 51), config, true); // preload
-      manager.switchToNextBatch();
-
-      expect(manager.getCurrentBatchOffset()).toBe(50);
+describe('[F02] no batch-offset playback (fixed)', () => {
+  test('[FIXED][F02] full catalog is shown once without offset resets', () => {
+    const engine = new PlaybackEngine({ rng: () => 0.3 });
+    engine.startNewCycle(
+      snapshotOf(Array.from({ length: 50 }, (_, i) => i + 1))
+    );
+    const seen: string[] = [];
+    while (!engine.isCycleComplete()) {
+      const token = `t${seen.length}`;
+      const key = engine.beginDisplay(token);
+      expect(key).toBeTruthy();
+      engine.acknowledge(token);
+      seen.push(key!);
     }
-  );
-
-  test('[EVIDENCE][F02] after switchToNextBatch the offset stays at 0', () => {
-    const config = playbackConfig({ synologyMaxPhotos: 50 });
-    manager.prepareImageList(makePhotoItems(50, 1), config, false);
-    manager.setCurrentBatchOffset(0);
-    manager.prepareImageList(makePhotoItems(50, 51), config, true);
-    expect(manager.hasNextBatchPreloaded()).toBe(true);
-
-    manager.switchToNextBatch();
-
-    expect(manager.getList()).toHaveLength(50);
-    expect(manager.getList()[0].synologyId).toBe(51);
-    expect(manager.getCurrentBatchOffset()).toBe(0);
+    expect(seen).toHaveLength(50);
+    expect(new Set(seen).size).toBe(50);
+    expect(engine.counters().unexpectedRepeats).toBe(0);
   });
 });
