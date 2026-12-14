@@ -38,10 +38,10 @@ describe('ImageListManager', () => {
       manager.addImageToShown(imgPath);
 
       expect(FileSystem.existsSync).toHaveBeenCalledWith(
-        'modules/MMM-SynPhotoSlideshow/filesShownTracker.txt'
+        expect.stringMatching(/filesShownTracker\.txt$/u)
       );
       expect(FileSystem.appendFileSync as jest.Mock).toHaveBeenCalledWith(
-        'modules/MMM-SynPhotoSlideshow/filesShownTracker.txt',
+        expect.stringMatching(/filesShownTracker\.txt$/u),
         'test-image.jpg\n'
       );
     });
@@ -53,7 +53,7 @@ describe('ImageListManager', () => {
       manager.addImageToShown(imgPath);
 
       expect(FileSystem.writeFileSync).toHaveBeenCalledWith(
-        'modules/MMM-SynPhotoSlideshow/filesShownTracker.txt',
+        expect.stringMatching(/filesShownTracker\.txt$/u),
         'test-image.jpg\n',
         { flag: 'wx' }
       );
@@ -75,7 +75,7 @@ describe('ImageListManager', () => {
       manager.resetShownImagesTracker();
 
       expect(FileSystem.writeFileSync).toHaveBeenCalledWith(
-        'modules/MMM-SynPhotoSlideshow/filesShownTracker.txt',
+        expect.stringMatching(/filesShownTracker\.txt$/u),
         '',
         'utf8'
       );

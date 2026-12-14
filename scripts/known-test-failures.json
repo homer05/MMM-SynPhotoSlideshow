@@ -1,31 +1,10 @@
 {
-  "description": "Known failing legacy tests at Gate 0 baseline (commit 068543d, Node 22.24.0). scripts/test-report.mjs treats these as known; any other failure is unexpected.",
+  "description": "Known failing legacy tests (Gate 3 partial cleanup). ImageListManager cleared.",
   "generatedFrom": "output/gate0/jest-baseline.json",
   "baselineCommit": "068543d",
   "preExistingAtCommit": "aebe039 had 46 of these 49 failures (all except ImageListManager.test.ts)",
-  "count": 49,
+  "count": 46,
   "failures": [
-    {
-      "file": "src/backend/ImageListManager.test.ts",
-      "test": "ImageListManager addImageToShown should append to existing tracker file",
-      "category": "stale-after-baseline-commit",
-      "cause": "Baseline commit 068543d changed tracker path to __dirname/../.. (absolute); tests still expect the cwd-relative path modules/MMM-SynPhotoSlideshow/filesShownTracker.txt",
-      "resolution": "Gate 2: tracker replaced by PlaybackStateStore + DataDirectory; rewrite tests"
-    },
-    {
-      "file": "src/backend/ImageListManager.test.ts",
-      "test": "ImageListManager addImageToShown should create new tracker file if it does not exist",
-      "category": "stale-after-baseline-commit",
-      "cause": "Baseline commit 068543d changed tracker path to __dirname/../.. (absolute); tests still expect the cwd-relative path modules/MMM-SynPhotoSlideshow/filesShownTracker.txt",
-      "resolution": "Gate 2: tracker replaced by PlaybackStateStore + DataDirectory; rewrite tests"
-    },
-    {
-      "file": "src/backend/ImageListManager.test.ts",
-      "test": "ImageListManager resetShownImagesTracker should clear the tracker file",
-      "category": "stale-after-baseline-commit",
-      "cause": "Baseline commit 068543d changed tracker path to __dirname/../.. (absolute); tests still expect the cwd-relative path modules/MMM-SynPhotoSlideshow/filesShownTracker.txt",
-      "resolution": "Gate 2: tracker replaced by PlaybackStateStore + DataDirectory; rewrite tests"
-    },
     {
       "file": "src/backend/SynologyPhotosClient.test.ts",
       "test": "SynologyPhotosClient authenticate should authenticate successfully",
