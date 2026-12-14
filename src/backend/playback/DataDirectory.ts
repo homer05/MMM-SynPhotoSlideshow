@@ -6,9 +6,10 @@
  * __dirname directly – never __dirname/../.. (that lands in the MagicMirror
  * root and is the F09 bug).
  *
- * IR35 – when an instanceKey is provided and no legacy flat data files exist,
- * state/catalog/journal live under data/instances/<instanceKey>/. Image cache
- * paths are unchanged (cache keys remain thumbnail_<id>_<space>).
+ * IR35 / IR47 – when an instanceKey is provided, state/catalog/journal always
+ * live under <data>/instances/<instanceKey>/. Legacy flat files are not
+ * selected automatically; copy them once via migrateLegacyFlatDataOnce.
+ * Image cache paths are unchanged (thumbnail_<id>_<space>).
  */
 
 import * as fs from 'node:fs';
@@ -28,9 +29,17 @@ export interface DataPaths {
 }
 
 export interface ResolveDataPathsOptions {
-  /** Per-module-instance + source key (IR35). Ignored when dataDirOverride is set. */
+  /** Per-module-instance + source key (IR35 / IR47). Always isolates, including DATA_DIR. */
   instanceKey?: string;
 }
+
+const LEGACY_FLAT_FILES = [
+  'catalog.json',
+  'playback-state.json',
+  'playback-journal.log'
+] as const;
+
+const LEGACY_FLAT_MIGRATION_MARKER = 'legacy-flat-data.migrated';
 
 const defaultModuleRoot = (): string => {
   // In the rollup bundle this is the module root. In Jest it is src/backend/playback
@@ -42,16 +51,15 @@ const defaultModuleRoot = (): string => {
   return here;
 };
 
-const hasLegacyFlatData = (flatDataDir: string): boolean => {
-  try {
-    return (
-      fs.existsSync(path.join(flatDataDir, 'catalog.json')) ||
-      fs.existsSync(path.join(flatDataDir, 'playback-state.json')) ||
-      fs.existsSync(path.join(flatDataDir, 'playback-journal.log'))
-    );
-  } catch {
-    return false;
-  }
+/** Base directory before instance isolation (flat data/ or explicit DATA_DIR). */
+export const legacyFlatDataDir = (
+  moduleRoot: string,
+  dataDirOverride?: string
+): string => {
+  if (!dataDirOverride) return path.join(moduleRoot, 'data');
+  return path.isAbsolute(dataDirOverride)
+    ? dataDirOverride
+    : path.join(moduleRoot, dataDirOverride);
 };
 
 export const resolveDataPaths = (
@@ -59,21 +67,12 @@ export const resolveDataPaths = (
   dataDirOverride?: string,
   options: ResolveDataPathsOptions = {}
 ): DataPaths => {
-  const flatDataDir = path.join(moduleRoot, 'data');
-  let dataDir = flatDataDir;
-
-  if (dataDirOverride) {
-    dataDir = path.isAbsolute(dataDirOverride)
-      ? dataDirOverride
-      : path.join(moduleRoot, dataDirOverride);
-  } else if (options.instanceKey) {
-    // Preserve existing single-NAS installs that already wrote flat data/ (IR35)
-    if (hasLegacyFlatData(flatDataDir)) {
-      dataDir = flatDataDir;
-    } else {
-      dataDir = path.join(flatDataDir, 'instances', options.instanceKey);
-    }
-  }
+  const flatDataDir = legacyFlatDataDir(moduleRoot, dataDirOverride);
+  // IR47 – instanceKey always gets its own directory, even when legacy flat
+  // files exist and even when DATA_DIR is set. Image cache is not under data/.
+  const dataDir = options.instanceKey
+    ? path.join(flatDataDir, 'instances', options.instanceKey)
+    : flatDataDir;
 
   const magicMirrorRoot = path.resolve(moduleRoot, '..', '..');
 
@@ -89,6 +88,37 @@ export const resolveDataPaths = (
       path.join(moduleRoot, 'filesShownTracker.txt')
     ]
   };
+};
+
+/**
+ * IR47 – one-time copy of flat catalog/state/journal into the instance directory.
+ * Does nothing unless called. Writes a marker so a later run does not merge again.
+ * Does not delete the flat originals and does not touch img_cache.
+ */
+export const migrateLegacyFlatDataOnce = (
+  dataDirOverride: string | undefined,
+  instanceKey: string,
+  moduleRoot = defaultModuleRoot()
+): boolean => {
+  const isolated = resolveDataPaths(moduleRoot, dataDirOverride, {
+    instanceKey
+  });
+  const flat = legacyFlatDataDir(moduleRoot, dataDirOverride);
+  if (path.resolve(flat) === path.resolve(isolated.dataDir)) return false;
+  const marker = path.join(isolated.dataDir, LEGACY_FLAT_MIGRATION_MARKER);
+  if (fs.existsSync(marker)) return false;
+  fs.mkdirSync(isolated.dataDir, { recursive: true });
+  let copied = false;
+  for (const name of LEGACY_FLAT_FILES) {
+    const src = path.join(flat, name);
+    const dest = path.join(isolated.dataDir, name);
+    if (fs.existsSync(src) && !fs.existsSync(dest)) {
+      fs.copyFileSync(src, dest);
+      copied = true;
+    }
+  }
+  fs.writeFileSync(marker, `${new Date().toISOString()}\n`, 'utf8');
+  return copied;
 };
 
 export const ensureDataDir = (paths: DataPaths): void => {

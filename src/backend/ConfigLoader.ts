@@ -261,8 +261,20 @@ class ConfigLoader {
       'PLAYBACK_IMPORT_LEGACY_TRACKER',
       'playbackImportLegacyTracker'
     );
+    this.applyLegacyDataMigrationEnv(merged);
 
     return merged as ModuleConfig;
+  }
+
+  /** IR47 – explicit one-time flat data migration flag */
+  private static applyLegacyDataMigrationEnv(
+    merged: Partial<ModuleConfig>
+  ): void {
+    this.setBoolFromEnv(
+      merged,
+      'PLAYBACK_MIGRATE_LEGACY_DATA',
+      'playbackMigrateLegacyData'
+    );
   }
 
   /** Gate 3 – catalog refresh defaults + new-photo priority env */

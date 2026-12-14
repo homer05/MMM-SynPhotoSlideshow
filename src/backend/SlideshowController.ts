@@ -23,6 +23,7 @@ import PhotoCatalogService, {
 import CatalogStore from './catalog/CatalogStore';
 import PlaybackEngine from './playback/PlaybackEngine';
 import PlaybackStateStore from './playback/PlaybackStateStore';
+import { migrateLegacyFlatDataOnce } from './playback/DataDirectory';
 import { migrateLegacyTrackers } from './playback/LegacyTrackerMigration';
 import {
   computeSourceFingerprint,
@@ -115,6 +116,9 @@ export default class SlideshowController {
   /** IR40 – serialize ACK / FAILED / cycle / refresh transitions */
   private transitionChain: Promise<void> = Promise.resolve();
 
+  /** IR49 – >0 while a transition is executing; nested ops run inline (no deadlock) */
+  private transitionDepth = 0;
+
   /** After persistence failure, block further successful advances (IR40) */
   private persistenceBlocked = false;
 
@@ -138,12 +142,41 @@ export default class SlideshowController {
   }
 
   private enqueueTransition<T>(op: () => Promise<T>): Promise<T> {
-    const run = this.transitionChain.then(op, op);
+    const run = this.transitionChain.then(
+      async () => {
+        this.transitionDepth += 1;
+        try {
+          return await op();
+        } finally {
+          this.transitionDepth -= 1;
+        }
+      },
+      async () => {
+        this.transitionDepth += 1;
+        try {
+          return await op();
+        } finally {
+          this.transitionDepth -= 1;
+        }
+      }
+    );
     this.transitionChain = run.then(
       () => undefined,
       () => undefined
     );
     return run;
+  }
+
+  /**
+   * IR49 – callers already inside the transition chain must not enqueue again
+   * (that waits for the active operation and deadlocks). External callers queue.
+   */
+  private requestNextImage(): void {
+    if (this.transitionDepth > 0) {
+      void this.getNextImageReliable();
+      return;
+    }
+    void this.getNextImage();
   }
 
   /**
@@ -210,7 +243,7 @@ export default class SlideshowController {
         void this.startReliablePlayback(config);
       } else {
         void this.gatherImageList(config, true, 0, true).then(() => {
-          void this.getNextImage();
+          this.requestNextImage();
         });
       }
     }, 200);
@@ -262,6 +295,9 @@ export default class SlideshowController {
       config.identifier,
       this.sourceFingerprint
     );
+    if (config.playbackMigrateLegacyData) {
+      migrateLegacyFlatDataOnce(config.dataDir, instanceKey);
+    }
     this.playbackStore = new PlaybackStateStore(undefined, config.dataDir, {
       instanceKey
     });
@@ -385,7 +421,7 @@ export default class SlideshowController {
     });
     this.playbackStarted = true;
     this.scheduleCatalogRefresh(config);
-    void this.getNextImage();
+    this.requestNextImage();
   }
 
   /**
@@ -462,10 +498,29 @@ export default class SlideshowController {
           return;
         }
         const snapshot = this.catalogService.getActive();
-        if (!snapshot || snapshot.entries.length === 0) return;
+        if (!snapshot) return;
 
         if (snapshot.fingerprint === before && this.playbackStarted) {
           Log.debug('Catalog refresh: content unchanged');
+          return;
+        }
+
+        // IR48 – a completed scan with zero photos is a real catalog, not a failure.
+        // Failed / partial scans returned above and left the previous cycle intact.
+        if (snapshot.entries.length === 0) {
+          if (!this.playbackStarted) {
+            Log.info('[CATALOG] Successful empty catalog; playback stays idle');
+            return;
+          }
+          const prior = this.playbackEngine.getState();
+          this.playbackEngine.reconcile(snapshot, {
+            ...prior,
+            sourceFingerprint: this.sourceFingerprint
+          });
+          await this.playbackStore?.save(this.playbackEngine.getState());
+          Log.info(
+            '[CATALOG] Successful empty catalog applied; pending cleared'
+          );
           return;
         }
 
@@ -488,11 +543,13 @@ export default class SlideshowController {
             `[CATALOG] Bootstrap after empty start: ${snapshot.entries.length} photos`
           );
           if (!this.paused) {
-            void this.getNextImage();
+            this.requestNextImage();
           }
           return;
         }
 
+        const priorPending = this.playbackEngine.getState().pending.length;
+        const priorInFlight = Boolean(this.playbackEngine.getState().inFlight);
         const state = this.playbackEngine.getState();
         this.playbackEngine.reconcile(snapshot, {
           ...state,
@@ -502,6 +559,16 @@ export default class SlideshowController {
         Log.info(
           `[CATALOG] Refresh applied; pending=${this.playbackEngine.getState().pending.length}`
         );
+        // IR48 – resume only after an empty bag (not on every content tweak)
+        if (
+          priorPending === 0 &&
+          !priorInFlight &&
+          !this.paused &&
+          !this.displayInFlight &&
+          this.playbackEngine.getState().pending.length > 0
+        ) {
+          this.requestNextImage();
+        }
       } catch (error) {
         Log.error(`Catalog refresh failed: ${(error as Error).message}`);
       } finally {
@@ -643,7 +710,7 @@ export default class SlideshowController {
 
     const speed = this.config?.slideshowSpeed || 10000;
     this.timerManager.startSlideshowTimer(() => {
-      void this.getNextImage();
+      this.requestNextImage();
     }, speed);
   }
 
@@ -746,7 +813,7 @@ export default class SlideshowController {
       maxMs: 30_000
     });
     setTimeout(() => {
-      void this.getNextImage();
+      this.requestNextImage();
     }, delay);
   }
 
@@ -795,7 +862,7 @@ export default class SlideshowController {
         await this.refreshCatalog(this.config);
         return;
       }
-      void this.getNextImage();
+      this.requestNextImage();
     } catch (error) {
       Log.warn(`NAS recovery health-check failed: ${(error as Error).message}`);
       this.scheduleNasRecovery();
@@ -895,7 +962,7 @@ export default class SlideshowController {
     Log.debug('Getting next image...');
 
     if (this.reliablePlayback && this.playbackEngine) {
-      await this.getNextImageReliable();
+      await this.enqueueTransition(() => this.getNextImageReliable());
       return;
     }
 
@@ -1090,7 +1157,7 @@ export default class SlideshowController {
       `Using slideshowSpeed: ${slideshowSpeed}ms (${slideshowSpeed / 1000}s)`
     );
     this.timerManager.startSlideshowTimer(() => {
-      void this.getNextImage();
+      this.requestNextImage();
     }, slideshowSpeed);
 
     // Always track shown images in filesShownTracker.txt for debugging/auditing purposes
@@ -1118,37 +1185,60 @@ export default class SlideshowController {
       return;
     }
 
+    // IR49 – reserve before any await so a concurrent NEXT cannot pass the check
+    this.displayInFlight = true;
+
     // IR21: do not spin new cycles when the bag is only quarantined failures
     if (this.playbackEngine.isCycleComplete()) {
       if (this.globalFailureStreak >= DEFAULT_GLOBAL_FAILURE_BUDGET) {
         Log.warn('Holding playback – global failure budget exhausted');
+        this.displayInFlight = false;
         this.scheduleNasRecovery();
         return;
       }
       this.playbackEngine.startNextCycle();
-      await this.playbackStore.commitCycleTransition(
-        this.playbackEngine.getState()
-      );
+      try {
+        await this.playbackStore.commitCycleTransition(
+          this.playbackEngine.getState()
+        );
+      } catch (error) {
+        Log.error(
+          `Cycle transition persistence failed: ${(error as Error).message}`
+        );
+        this.displayInFlight = false;
+        this.persistenceBlocked = true;
+        return;
+      }
     }
 
     const token = randomUUID();
     const key = this.playbackEngine.beginDisplay(token);
     if (!key) {
       Log.warn('No pending photos in playback engine');
+      this.displayInFlight = false;
       return;
     }
 
     const entry = this.playbackEngine.getCatalogEntry(key);
     if (!entry) {
       this.playbackEngine.fail(token, 'missing-catalog-entry');
-      await this.playbackStore.save(this.playbackEngine.getState());
-      void this.getNextImageReliable();
+      try {
+        await this.playbackStore.save(this.playbackEngine.getState());
+      } catch (error) {
+        Log.error(
+          `Persistence failed after missing catalog entry: ${(error as Error).message}`
+        );
+        this.persistenceBlocked = true;
+        this.displayInFlight = false;
+        return;
+      }
+      this.displayInFlight = false;
+      this.requestNextImage();
       return;
     }
 
     this.displayGeneration += 1;
     const generation = this.displayGeneration;
-    this.displayInFlight = true;
     this.activeDisplayToken = token;
     this.activeDisplayKey = key;
 
@@ -1278,7 +1368,7 @@ export default class SlideshowController {
     if (this.imageListManager) {
       this.imageListManager.getPreviousImage();
     }
-    void this.getNextImage();
+    this.requestNextImage();
   }
 
   /**
@@ -1366,7 +1456,7 @@ export default class SlideshowController {
     this.paused = false;
     const slideshowSpeed = this.config?.slideshowSpeed || 10000;
     this.timerManager?.startSlideshowTimer(() => {
-      void this.getNextImage();
+      this.requestNextImage();
     }, slideshowSpeed);
   }
 

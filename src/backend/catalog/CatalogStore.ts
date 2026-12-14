@@ -45,16 +45,18 @@ export default class CatalogStore {
       );
       return null;
     }
-    // IR35 – refuse offline catalog from a different source/account/instance
-    if (
-      expectedSourceFingerprint &&
-      snap.sourceFingerprint &&
-      snap.sourceFingerprint !== expectedSourceFingerprint
-    ) {
-      Log.warn(
-        'Offline catalog sourceFingerprint mismatch – ignoring persisted catalog'
-      );
-      return null;
+    // IR35 / IR47 – require an exact source identity when the caller has one.
+    // A catalog with no sourceFingerprint is not a valid offline catalog.
+    if (expectedSourceFingerprint) {
+      if (
+        !snap.sourceFingerprint ||
+        snap.sourceFingerprint !== expectedSourceFingerprint
+      ) {
+        Log.warn(
+          'Offline catalog source identity missing or mismatched – ignoring persisted catalog'
+        );
+        return null;
+      }
     }
     return snap;
   }

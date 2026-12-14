@@ -47,6 +47,11 @@ export interface ModuleConfig {
   dataDir?: string;
   /** IR06: only import legacy tracker when explicitly enabled */
   playbackImportLegacyTracker?: boolean;
+  /**
+   * IR47: one-time copy of flat data/ catalog+state+journal into the instance
+   * directory. Default off. Does not move img_cache.
+   */
+  playbackMigrateLegacyData?: boolean;
   refreshImageListInterval: number;
   enableImageCache: boolean;
   imageCacheMaxSize: number;

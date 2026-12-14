@@ -70,7 +70,7 @@ describe('[IR35] source and instance isolation', () => {
     }
   });
 
-  test('[FIXED][IR35] legacy flat data/ is preserved for single-NAS installs', () => {
+  test('[FIXED][IR47] legacy flat data does not collapse distinct instance keys', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ir35-legacy-'));
     try {
       const flat = path.join(root, 'data');
@@ -78,7 +78,8 @@ describe('[IR35] source and instance isolation', () => {
       fs.writeFileSync(path.join(flat, 'catalog.json'), '{}');
       const key = instanceDataKey('inst-a', 'abcd1234ffffeeee');
       const paths = resolveDataPaths(root, undefined, { instanceKey: key });
-      expect(paths.dataDir).toBe(flat);
+      expect(paths.dataDir).not.toBe(flat);
+      expect(paths.dataDir).toContain(path.join('instances', key));
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
