@@ -25,6 +25,7 @@ import {
   type DataPaths
 } from './DataDirectory';
 import {
+  DEFAULT_HISTORY_LIMIT,
   PLAYBACK_STATE_SCHEMA,
   type PlaybackState,
   type PhotoKey
@@ -374,10 +375,21 @@ export default class PlaybackStateStore {
         continue;
       }
 
+      // IR46 – mirror PlaybackEngine.beginDisplay + acknowledge for fields the
+      // periodic snapshot may not have captured yet. Idempotent: a key already
+      // in `displayed` is skipped above, so counters move once per key.
+      const newcomers = next.newcomerKeys ?? [];
+      const wasNewcomer = newcomers.includes(entry.key);
       displayed.add(entry.key);
       next.displayed.push(entry.key);
       next.pending = next.pending.filter((k) => k !== entry.key);
       next.lastDisplayed = entry.key;
+      next.history = [...next.history, entry.key].slice(-DEFAULT_HISTORY_LIMIT);
+      next.newcomerKeys = newcomers.filter((k) => k !== entry.key);
+      next.autoDisplayCount = (next.autoDisplayCount ?? 0) + 1;
+      next.consecutiveNewcomerDisplays = wasNewcomer
+        ? (next.consecutiveNewcomerDisplays ?? 0) + 1
+        : 0;
       delete next.retries[entry.key];
       maxApplied = Math.max(maxApplied, entry.seq);
     }
