@@ -335,7 +335,7 @@ describe('Logger', () => {
       // F27 – long non-image payloads are truncated before MagiMirror logging
       expect(mockMagicMirrorLogger.info).toHaveBeenCalledWith(
         expect.stringMatching(
-          /^\[MMM-SynPhotoSlideshow] A{120}…\[redacted long payload]$/u
+          /^\[MMM-SynPhotoSlideshow\] A{120}…\[redacted long payload\]$/u
         )
       );
     });

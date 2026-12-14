@@ -1350,8 +1350,15 @@ class SynologyPhotosClient {
         }
       }
 
-      // Check Content-Type header if available
-      const contentType = response.headers['content-type'] || '';
+      // Axios 1.16+ types this header as string | number | boolean | string[] | AxiosHeaders.
+      // Only a string (or a string list) can be scanned; anything else is not a JSON error marker.
+      const contentTypeHeader = response.headers['content-type'];
+      let contentType = '';
+      if (typeof contentTypeHeader === 'string') {
+        contentType = contentTypeHeader;
+      } else if (Array.isArray(contentTypeHeader)) {
+        contentType = contentTypeHeader.join(',');
+      }
       if (contentType.includes('application/json')) {
         try {
           const errorData = JSON.parse(buffer.toString('utf-8'));
