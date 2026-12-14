@@ -6,6 +6,7 @@
  */
 
 import { exec } from 'node:child_process';
+import * as path from 'node:path';
 import Log from './Logger';
 import ImageListManager from './ImageListManager';
 import TimerManager from './TimerManager';
@@ -15,6 +16,7 @@ import ImageProcessor from './ImageProcessor';
 import ImageCache from './ImageCache';
 import MemoryMonitor from './MemoryMonitor';
 import BackgroundDownloader from './BackgroundDownloader';
+import ImageDisplayLogger from './ImageDisplayLogger';
 import type { ImageInfo, ModuleConfig } from '../types';
 
 export type NotificationCallback = (
@@ -40,6 +42,8 @@ export default class SlideshowController {
 
   private backgroundDownloader: BackgroundDownloader | null = null;
 
+  private imageDisplayLogger: ImageDisplayLogger | null = null;
+
   private config: ModuleConfig | null = null;
 
   private isRetryingImageLoad = false;
@@ -63,6 +67,21 @@ export default class SlideshowController {
     const config = ConfigLoader.initialize(payload);
     this.config = config;
 
+    // Initialize image cache if enabled (needed for logger path)
+    if (config.enableImageCache) {
+      this.imageCache = new ImageCache(config);
+      await this.imageCache.initialize();
+    }
+
+    // Initialize image display logger if debug mode is enabled
+    // Pass cache directory path to ensure log file is in same directory as photo_metadata.json
+    if (config.logLevel === 'debug') {
+      const cacheDir = config.imageCachePath || path.join(__dirname, '..', '..', '.image-cache');
+      this.imageDisplayLogger = new ImageDisplayLogger(cacheDir);
+      this.imageDisplayLogger.setEnabled(true);
+      Log.debug('Image display debug logging enabled');
+    }
+
     // Initialize memory monitor if enabled
     if (config.enableMemoryMonitor !== false) {
       this.memoryMonitor = new MemoryMonitor(config);
@@ -75,12 +94,6 @@ export default class SlideshowController {
       });
 
       this.memoryMonitor.start();
-    }
-
-    // Initialize image cache if enabled
-    if (config.enableImageCache) {
-      this.imageCache = new ImageCache(config);
-      await this.imageCache.initialize();
     }
 
     // Initialize image processor
@@ -315,6 +328,12 @@ export default class SlideshowController {
         }
         
         Log.debug(`Sending DISPLAY_IMAGE notification for "${image.path}"`);
+        
+        // Log image display to debug file if enabled
+        if (this.imageDisplayLogger) {
+          void this.imageDisplayLogger.logImageDisplay(returnPayload, image.synologyId);
+        }
+        
         this.notificationCallback(
           'BACKGROUNDSLIDESHOW_DISPLAY_IMAGE',
           returnPayload
@@ -332,9 +351,10 @@ export default class SlideshowController {
       void this.getNextImage();
     }, slideshowSpeed);
 
-    if (this.config?.showAllImagesBeforeRestart) {
-      this.imageListManager.addImageToShown(image.path);
-    }
+    // Always track shown images in filesShownTracker.txt for debugging/auditing purposes
+    // The filtering (excluding already shown images) only happens when showAllImagesBeforeRestart is true
+    // Include synologyId for better tracking (format: ID|path)
+    this.imageListManager.addImageToShown(image.path, image.synologyId);
   }
 
   /**
