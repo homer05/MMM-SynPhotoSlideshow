@@ -31,7 +31,10 @@ import {
 import type { DisplayAck, DisplayFailed, PhotoKey } from './playback/types';
 import {
   computeBackoffMs,
-  DEFAULT_GLOBAL_FAILURE_BUDGET
+  DEFAULT_EMPTY_CATALOG_RETRY_MS,
+  DEFAULT_GLOBAL_FAILURE_BUDGET,
+  DEFAULT_NAS_RECOVERY_BASE_MS,
+  DEFAULT_NAS_RECOVERY_MAX_MS
 } from './playback/RetryPolicy';
 import type { ImageInfo, ModuleConfig } from '../types';
 
@@ -98,6 +101,9 @@ export default class SlideshowController {
 
   private initialized = false;
 
+  /** IR44 – single-flight initialization */
+  private initPromise: Promise<void> | null = null;
+
   private memoryMonitorStarted = false;
 
   private catalogRefreshTimer: NodeJS.Timeout | null = null;
@@ -105,6 +111,20 @@ export default class SlideshowController {
   private catalogScanInFlight = false;
 
   private sourceFingerprint = '';
+
+  /** IR40 – serialize ACK / FAILED / cycle / refresh transitions */
+  private transitionChain: Promise<void> = Promise.resolve();
+
+  /** After persistence failure, block further successful advances (IR40) */
+  private persistenceBlocked = false;
+
+  /** IR37 – NAS recovery health-check timer */
+  private nasRecoveryTimer: NodeJS.Timeout | null = null;
+
+  private nasRecoveryAttempt = 0;
+
+  /** True once a catalog-backed cycle has started playback */
+  private playbackStarted = false;
 
   constructor(notificationCallback: NotificationCallback) {
     this.notificationCallback = notificationCallback;
@@ -114,16 +134,42 @@ export default class SlideshowController {
     Log.info('SlideshowController initialized');
   }
 
+  private enqueueTransition<T>(op: () => Promise<T>): Promise<T> {
+    const run = this.transitionChain.then(op, op);
+    this.transitionChain = run.then(
+      () => undefined,
+      () => undefined
+    );
+    return run;
+  }
+
   /**
-   * Initialize the controller with configuration
+   * Initialize the controller with configuration (IR44 single-flight).
    */
   async initialize(payload: Partial<ModuleConfig>): Promise<void> {
-    // F16: ignore duplicate REGISTER_CONFIG once running
     if (this.initialized && this.config) {
       Log.info('initialize() ignored – already running (F16)');
-      return;
+      return undefined;
+    }
+    if (this.initPromise) {
+      Log.info('initialize() joining in-flight initialization (IR44)');
+      await this.initPromise;
+      return undefined;
     }
 
+    this.initPromise = this.initializeOnce(payload);
+    try {
+      await this.initPromise;
+    } finally {
+      // Keep initPromise set so late callers still join / no-op after success
+      if (!this.initialized) {
+        this.initPromise = null;
+      }
+    }
+    return undefined;
+  }
+
+  private async initializeOnce(payload: Partial<ModuleConfig>): Promise<void> {
     const config = ConfigLoader.initialize(payload);
     this.config = config;
     this.reliablePlayback = config.playbackStateEnabled !== false;
@@ -280,7 +326,8 @@ export default class SlideshowController {
       this.notificationCallback('BACKGROUNDSLIDESHOW_READY', {
         identifier: config.identifier
       });
-      this.scheduleCatalogRefresh(config);
+      // IR38 – keep retrying until a catalog appears; do not require operator restart
+      this.scheduleCatalogRefresh(config, true);
       return;
     }
 
@@ -336,6 +383,7 @@ export default class SlideshowController {
     this.notificationCallback('BACKGROUNDSLIDESHOW_READY', {
       identifier: config.identifier
     });
+    this.playbackStarted = true;
     this.scheduleCatalogRefresh(config);
     void this.getNextImage();
   }
@@ -344,13 +392,21 @@ export default class SlideshowController {
    * IR15 – independent catalog refresh. 0 disables. No parallel scans.
    * Content fingerprint changes reconcile into the current cycle; they do not
    * force a new cycleId by themselves.
+   *
+   * @param forceRecovery – IR38: use a default retry interval when config interval is 0
    */
-  private scheduleCatalogRefresh(config: ModuleConfig): void {
+  private scheduleCatalogRefresh(
+    config: ModuleConfig,
+    forceRecovery = false
+  ): void {
     if (this.catalogRefreshTimer) {
       clearInterval(this.catalogRefreshTimer);
       this.catalogRefreshTimer = null;
     }
-    const interval = config.catalogRefreshInterval ?? 0;
+    let interval = config.catalogRefreshInterval ?? 0;
+    if ((!interval || interval <= 0) && forceRecovery) {
+      interval = DEFAULT_EMPTY_CATALOG_RETRY_MS;
+    }
     if (!interval || interval <= 0) {
       return;
     }
@@ -360,60 +416,88 @@ export default class SlideshowController {
   }
 
   private async refreshCatalog(config: ModuleConfig): Promise<void> {
-    if (
-      this.catalogScanInFlight ||
-      !this.catalogService ||
-      !this.playbackEngine
-    ) {
-      return;
-    }
-    if (this.displayInFlight) {
-      Log.debug('Catalog refresh deferred – display in flight');
-      return;
-    }
-    const sources = this.buildCatalogSources(config);
-    if (sources.length === 0) return;
+    return this.enqueueTransition(async () => {
+      if (this.catalogScanInFlight || !this.catalogService) {
+        return;
+      }
+      if (!this.playbackEngine) {
+        return;
+      }
+      if (this.displayInFlight) {
+        Log.debug('Catalog refresh deferred – display in flight');
+        return;
+      }
+      const sources = this.buildCatalogSources(config);
+      if (sources.length === 0) return;
 
-    this.catalogScanInFlight = true;
-    try {
-      const client = await this.synologyManager.ensureClient(config);
-      if (!client) {
-        Log.warn('Catalog refresh skipped – Synology unavailable');
-        return;
+      this.catalogScanInFlight = true;
+      try {
+        const client = await this.synologyManager.ensureClient(config);
+        if (!client) {
+          Log.warn('Catalog refresh skipped – Synology unavailable');
+          return;
+        }
+        const pageSize =
+          config.synologyPageSize || config.synologyMaxPhotos || 500;
+        const before = this.catalogService.getActive()?.fingerprint;
+        const hadNoCatalog = !before || before.length === 0;
+        const scan = await this.catalogService.scanWithClient(
+          config.synologyUrl,
+          sources,
+          client,
+          { pageSize, catalogLimit: config.synologyCatalogLimit ?? 0 }
+        );
+        if (scan.status !== 'complete') {
+          Log.warn(`Catalog refresh not applied (${scan.status})`);
+          return;
+        }
+        const snapshot = this.catalogService.getActive();
+        if (!snapshot || snapshot.entries.length === 0) return;
+
+        if (snapshot.fingerprint === before && this.playbackStarted) {
+          Log.debug('Catalog refresh: content unchanged');
+          return;
+        }
+
+        if (!this.playbackStarted || hadNoCatalog) {
+          // IR38 – first usable catalog after empty start
+          this.playbackEngine.startNewCycle(snapshot);
+          const state = this.playbackEngine.getState();
+          state.sourceFingerprint = this.sourceFingerprint;
+          if (config.randomizeImageOrder === false) {
+            state.pending = [...snapshot.entries]
+              .sort((a, b) => a.synologyId - b.synologyId)
+              .map((e) => e.key);
+            this.playbackEngine.setState(state);
+          }
+          await this.playbackStore?.save(this.playbackEngine.getState());
+          this.playbackStarted = true;
+          this.globalFailureStreak = 0;
+          this.clearNasRecoveryTimer();
+          Log.info(
+            `[CATALOG] Bootstrap after empty start: ${snapshot.entries.length} photos`
+          );
+          if (!this.paused) {
+            void this.getNextImage();
+          }
+          return;
+        }
+
+        const state = this.playbackEngine.getState();
+        this.playbackEngine.reconcile(snapshot, {
+          ...state,
+          sourceFingerprint: this.sourceFingerprint
+        });
+        await this.playbackStore?.save(this.playbackEngine.getState());
+        Log.info(
+          `[CATALOG] Refresh applied; pending=${this.playbackEngine.getState().pending.length}`
+        );
+      } catch (error) {
+        Log.error(`Catalog refresh failed: ${(error as Error).message}`);
+      } finally {
+        this.catalogScanInFlight = false;
       }
-      const pageSize =
-        config.synologyPageSize || config.synologyMaxPhotos || 500;
-      const before = this.catalogService.getActive()?.fingerprint;
-      const scan = await this.catalogService.scanWithClient(
-        config.synologyUrl,
-        sources,
-        client,
-        { pageSize, catalogLimit: config.synologyCatalogLimit ?? 0 }
-      );
-      if (scan.status !== 'complete') {
-        Log.warn(`Catalog refresh not applied (${scan.status})`);
-        return;
-      }
-      const snapshot = this.catalogService.getActive();
-      if (!snapshot) return;
-      if (snapshot.fingerprint === before) {
-        Log.debug('Catalog refresh: content unchanged');
-        return;
-      }
-      const state = this.playbackEngine.getState();
-      this.playbackEngine.reconcile(snapshot, {
-        ...state,
-        sourceFingerprint: this.sourceFingerprint
-      });
-      await this.playbackStore?.save(this.playbackEngine.getState());
-      Log.info(
-        `[CATALOG] Refresh applied; pending=${this.playbackEngine.getState().pending.length}`
-      );
-    } catch (error) {
-      Log.error(`Catalog refresh failed: ${(error as Error).message}`);
-    } finally {
-      this.catalogScanInFlight = false;
-    }
+    });
   }
 
   private logPlaybackDiagnostics(): void {
@@ -436,6 +520,10 @@ export default class SlideshowController {
   }
 
   async handleDisplayAck(ack: DisplayAck): Promise<void> {
+    return this.enqueueTransition(() => this.handleDisplayAckUnlocked(ack));
+  }
+
+  private async handleDisplayAckUnlocked(ack: DisplayAck): Promise<void> {
     if (!this.reliablePlayback || !this.playbackEngine || !this.playbackStore) {
       return;
     }
@@ -444,11 +532,15 @@ export default class SlideshowController {
       Log.debug(`Ignoring stale ACK token=${ack.token}`);
       return;
     }
-    // IR24: reject forged frontend keys that disagree with the active display
+    // IR39: mismatched key → full reject, zero side effects
     if (ack.key && this.activeDisplayKey && ack.key !== this.activeDisplayKey) {
-      Log.warn(
-        `ACK key mismatch for token=${ack.token}; using authoritative engine key`
-      );
+      Log.warn(`Rejecting ACK with key mismatch for token=${ack.token} (IR39)`);
+      return;
+    }
+
+    if (this.persistenceBlocked) {
+      Log.warn('Ignoring ACK – persistence blocked after prior failure (IR40)');
+      return;
     }
 
     const state = this.playbackEngine.acknowledge(ack.token);
@@ -468,13 +560,16 @@ export default class SlideshowController {
       }
     } catch (error) {
       Log.error(`Persistence failed after ACK: ${(error as Error).message}`);
-      // Keep inFlight cleared so we do not wedge; state may replay from journal
+      this.persistenceBlocked = true;
+      // Keep displayInFlight until operator/recovery clears the block
+      return;
     }
 
     this.displayInFlight = false;
     this.activeDisplayToken = null;
     this.activeDisplayKey = null;
     this.globalFailureStreak = 0;
+    this.clearNasRecoveryTimer();
     this.logPlaybackDiagnostics();
 
     if (this.playbackEngine.isCycleComplete()) {
@@ -488,6 +583,8 @@ export default class SlideshowController {
         Log.error(
           `Cycle transition persistence failed: ${(error as Error).message}`
         );
+        this.persistenceBlocked = true;
+        return;
       }
     }
 
@@ -503,12 +600,31 @@ export default class SlideshowController {
   }
 
   async handleDisplayFailed(failure: DisplayFailed): Promise<void> {
+    return this.enqueueTransition(() =>
+      this.handleDisplayFailedUnlocked(failure)
+    );
+  }
+
+  private async handleDisplayFailedUnlocked(
+    failure: DisplayFailed
+  ): Promise<void> {
     if (!this.reliablePlayback || !this.playbackEngine || !this.playbackStore) {
       return;
     }
     // IR14: stale / duplicate FAILED – no side effects
     if (this.activeDisplayToken && failure.token !== this.activeDisplayToken) {
       Log.debug(`Ignoring stale FAILED token=${failure.token}`);
+      return;
+    }
+    // IR39: mismatched key → full reject
+    if (
+      failure.key &&
+      this.activeDisplayKey &&
+      failure.key !== this.activeDisplayKey
+    ) {
+      Log.warn(
+        `Rejecting FAILED with key mismatch for token=${failure.token} (IR39)`
+      );
       return;
     }
 
@@ -550,6 +666,7 @@ export default class SlideshowController {
       }
     } catch (error) {
       Log.error(`Persistence failed after FAILED: ${(error as Error).message}`);
+      this.persistenceBlocked = true;
     }
 
     Log.warn(`Display failed token=${failure.token}: ${failure.reason ?? ''}`);
@@ -558,14 +675,19 @@ export default class SlideshowController {
       return;
     }
 
-    // IR21: stop rapid cycling when everything is unavailable
+    // IR21 + IR37: stop rapid cycling; schedule bounded NAS recovery
     if (
       this.playbackEngine.isCycleComplete() &&
       this.globalFailureStreak >= DEFAULT_GLOBAL_FAILURE_BUDGET
     ) {
       Log.warn(
-        'Global failure budget exhausted – holding cycle (no auto reset)'
+        'Global failure budget exhausted – scheduling NAS recovery (IR37)'
       );
+      this.scheduleNasRecovery();
+      return;
+    }
+
+    if (this.persistenceBlocked) {
       return;
     }
 
@@ -577,6 +699,58 @@ export default class SlideshowController {
     setTimeout(() => {
       void this.getNextImage();
     }, delay);
+  }
+
+  private clearNasRecoveryTimer(): void {
+    if (this.nasRecoveryTimer) {
+      clearTimeout(this.nasRecoveryTimer);
+      this.nasRecoveryTimer = null;
+    }
+    this.nasRecoveryAttempt = 0;
+  }
+
+  /** IR37 – bounded health checks with backoff until NAS returns */
+  private scheduleNasRecovery(): void {
+    if (!this.config || this.paused) return;
+    if (this.nasRecoveryTimer) return;
+
+    const attempt = this.nasRecoveryAttempt;
+    const delay = computeBackoffMs({
+      attempt,
+      baseMs: DEFAULT_NAS_RECOVERY_BASE_MS,
+      maxMs: DEFAULT_NAS_RECOVERY_MAX_MS
+    });
+    Log.info(
+      `NAS recovery health-check scheduled in ${delay}ms (attempt ${attempt})`
+    );
+    this.nasRecoveryTimer = setTimeout(() => {
+      this.nasRecoveryTimer = null;
+      void this.runNasRecoveryHealthCheck();
+    }, delay);
+  }
+
+  private async runNasRecoveryHealthCheck(): Promise<void> {
+    if (!this.config || this.paused) return;
+    this.nasRecoveryAttempt += 1;
+    try {
+      const client = await this.synologyManager.ensureClient(this.config);
+      if (!client) {
+        Log.warn('NAS recovery: still unreachable');
+        this.scheduleNasRecovery();
+        return;
+      }
+      Log.info('NAS recovery: Synology reachable – resuming playback');
+      this.globalFailureStreak = 0;
+      this.clearNasRecoveryTimer();
+      if (!this.playbackStarted && this.catalogService) {
+        await this.refreshCatalog(this.config);
+        return;
+      }
+      void this.getNextImage();
+    } catch (error) {
+      Log.warn(`NAS recovery health-check failed: ${(error as Error).message}`);
+      this.scheduleNasRecovery();
+    }
   }
 
   private clearAckTimerIfToken(token: string): void {
@@ -890,11 +1064,16 @@ export default class SlideshowController {
       Log.debug('getNextImageReliable skipped – display already in flight');
       return;
     }
+    if (this.persistenceBlocked) {
+      Log.warn('getNextImageReliable skipped – persistence blocked (IR40)');
+      return;
+    }
 
     // IR21: do not spin new cycles when the bag is only quarantined failures
     if (this.playbackEngine.isCycleComplete()) {
       if (this.globalFailureStreak >= DEFAULT_GLOBAL_FAILURE_BUDGET) {
         Log.warn('Holding playback – global failure budget exhausted');
+        this.scheduleNasRecovery();
         return;
       }
       this.playbackEngine.startNextCycle();

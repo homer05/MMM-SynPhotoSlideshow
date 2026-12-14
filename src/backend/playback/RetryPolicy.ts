@@ -21,3 +21,10 @@ export const computeBackoffMs = (options: BackoffOptions): number => {
 
 export const DEFAULT_IMAGE_RETRY_BUDGET = 3;
 export const DEFAULT_GLOBAL_FAILURE_BUDGET = 5;
+
+/** IR37 – health-check backoff when the global NAS failure budget is exhausted */
+export const DEFAULT_NAS_RECOVERY_BASE_MS = 5_000;
+export const DEFAULT_NAS_RECOVERY_MAX_MS = 5 * 60_000;
+
+/** IR38 – catalog retry when startup found no usable catalog */
+export const DEFAULT_EMPTY_CATALOG_RETRY_MS = 60_000;
