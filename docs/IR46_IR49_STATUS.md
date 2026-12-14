@@ -1,38 +1,38 @@
-# IR46–IR49 – Status (Release Closure WP2)
+# IR46–IR49 – Status
 
 **Date:** 2026-12-14  
 **Branch:** `feature/reliable-playback`  
-**Verdict:** **Blocked – findings not defined**
+**Verdict:** **Fixed in code and regression tests.** Definitions are in [INDEPENDENT_REVIEW_FINDINGS.md](INDEPENDENT_REVIEW_FINDINGS.md).
 
-## Search performed
+| ID   | Priority | Commit    | Result                                                                 |
+| ---- | -------- | --------- | ---------------------------------------------------------------------- |
+| IR46 | Medium   | `2b64462` | Journal replay restores new-photo counters, keys and history          |
+| IR47 | High     | `7d17335` | Instance directories stay distinct; catalogs need a source fingerprint |
+| IR48 | High     | `7d17335` | A successful empty catalog clears pending and a later refill resumes  |
+| IR49 | High     | `7d17335` | The next-image slot is reserved before the cycle-transition await     |
 
-| Source                                                        | Result                                       |
-| ------------------------------------------------------------- | -------------------------------------------- |
-| `docs/**` (`GATE3_REVIEW`, `SECURITY_REVIEW`, Gate 2 reviews) | No IR46–IR49 definitions                     |
-| `scripts/`, regression tests, CHANGELOG, README               | No IR46–IR49 IDs                             |
-| Agent transcripts / compaction segments                       | IDs appear only as WP2 labels in the RC task |
-| Agent stores                                                  | Empty / no IR46–IR49                         |
+IR50 is the deployment procedure, not one of these four code findings. See [DEPLOYMENT.md](DEPLOYMENT.md).
 
-Highest assigned IR in-repo before this task: **IR45** (crash-recovery documentation).  
-**IR50** is treated separately as unsafe deploy/rollback guidance (`rm -rf` risk) under WP7.
+## Tests
 
-## What was not invented
+| Finding | File                                                                                          | Interface                                                                 |
+| ------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| IR46    | `src/regression/playback/IR46-journal-new-photo-replay.regression.test.ts`                    | Real temp playback files, store `load()`                                  |
+| IR47    | `src/regression/playback/IR47-instance-source-isolation.regression.test.ts`                   | Real temp data dirs, two instance keys, two accounts, catalog fingerprints |
+| IR48    | `src/regression/frontend/IR48-empty-catalog-refresh.regression.test.ts`                       | Real `SlideshowController` refresh, ACK, empty scan, refill               |
+| IR49    | `src/regression/frontend/IR49-cycle-transition-single-flight.regression.test.ts`              | Real controller and engine; delayed real `commitCycleTransition`          |
 
-No code changes were made under IR46–IR49 labels. Inventing four remediations without acceptance criteria would violate Feature Freeze and the Gate honesty rule.
+The IR49 test does not replace the cycle transition with a fake state change. It delays the store method and then calls the original.
 
-## Operator action required
+## Operator note for the single-NAS install
 
-Provide the Independent Review text (or a short table) for IR46–IR49: priority, component, expected behavior, and acceptance test. WP2 can then be executed and committed.
+IR47 does not move `img_cache`. Playback files that today sit directly in `data/` are copied into `data/instances/<instanceKey>/` only when `PLAYBACK_MIGRATE_LEGACY_DATA=true` (once). The flag is documented in `.env.example` and in [DEPLOYMENT.md](DEPLOYMENT.md). Default is off, so a restart does not silently merge two instances.
 
-## Related open items already tracked under other IDs / WPs
+## Still outside these findings
 
-| Item                           | Tracked as        |
-| ------------------------------ | ----------------- |
-| 46 legacy unit failures        | IR30 / WP1 (done) |
-| Metadata write races           | F23 / WP3         |
-| Full E2E matrix                | WP4               |
-| `npm ci` / tsc / rollup / jest | WP5               |
-| Security audit                 | WP6               |
-| Deploy/rollback `rm -rf`       | IR50 / WP7        |
-| Production ↔ baseline map     | IR11 (operator)   |
-| Pi SD / heap metrics           | IR42 (partial)    |
+| Item                                      | Where                         |
+| ----------------------------------------- | ----------------------------- |
+| Production build ↔ baseline commit       | IR11 (operator)               |
+| Pi SD / heap                              | IR42                          |
+| Live Synology and live MagicMirror socket | Not run                       |
+| sharp / exiftool-vendored major upgrades  | [SECURITY_AUDIT.md](SECURITY_AUDIT.md) |

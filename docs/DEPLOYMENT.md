@@ -1,78 +1,181 @@
-# Deployment Guide (mm2) – Gate 3 / IR50
+# Deployment (mm2) – IR50 staging swap
 
-**Do not execute on mm2 until Gate 4 is explicitly approved.**
+**Do not execute on mm2 until Gate 4 is explicitly approved.**  
+This document was verified as a command sequence on the development PC (Windows, Node 22, temporary copy). It was **not** run on `mm2`. Native ARM64 modules must be installed on the Pi. Do not copy a Windows `node_modules` tree.
 
 ## Target host
 
-| Item        | Value                                                          |
-| ----------- | -------------------------------------------------------------- |
-| Hostname    | `mm2`                                                          |
-| MagicMirror | 2.33.0                                                         |
-| Node.js     | 22.23.4                                                        |
-| npm         | 10.9.9                                                         |
-| Arch        | aarch64                                                        |
-| RAM         | ~3.7 GiB                                                       |
-| PM2 process | `mm`                                                           |
-| Module path | `/home/pi/MagicMirror/modules/MMM-SynPhotoSlideshow`           |
-| Image cache | `/home/pi/MagicMirror/modules/MMM-SynPhotoSlideshow/img_cache` |
+| Item        | Value                                                |
+| ----------- | ---------------------------------------------------- |
+| Hostname    | `mm2`                                                |
+| MagicMirror | 2.33.0                                               |
+| Node.js     | 22.23.4                                              |
+| npm         | 10.9.9                                               |
+| Arch        | aarch64                                              |
+| RAM         | ~3.7 GiB                                             |
+| PM2 process | `mm`                                                 |
+| Module path | `/home/pi/MagicMirror/modules/MMM-SynPhotoSlideshow` |
+| Image cache | `…/MMM-SynPhotoSlideshow/img_cache` (~22 GB)         |
 
-## Pre-flight (operator)
+Staging and the live module must sit on the **same filesystem**. `mv` of `img_cache` is then a rename. A copy of the cache is not part of this procedure.
 
-1. Complete **IR11**: map the running production build to the development baseline commit.
-2. Confirm `.env` exists and will be preserved (never commit it).
-3. Confirm `img_cache`, `photo_metadata.json`, and `data/` will be preserved.
-4. Note both legacy tracker paths if present:
-   - `/home/pi/MagicMirror/filesShownTracker.txt`
-   - `/home/pi/MagicMirror/modules/MMM-SynPhotoSlideshow/filesShownTracker.txt`
-5. Read [ROLLBACK.md](ROLLBACK.md) (IR50) before starting.
+## What this procedure keeps
 
-## Suggested install sequence (after Gate 4 approval)
+Left untouched until `mm` is stopped, then renamed or moved, never deleted:
 
-Work from `/home/pi/MagicMirror/modules`. **Never** `rm -rf` the live module.
+- `.env`
+- `img_cache`
+- `photo_metadata.json` and `photo_metadata.json.backup`
+- legacy tracker files (`filesShownTracker.txt` inside the module, and `/home/pi/MagicMirror/filesShownTracker.txt` which stays at the MagicMirror root)
+- the previous module tree, including its `node_modules`
+- `data/` (catalog, playback state, journal)
 
-1. `pm2 stop mm`
-2. Backup the entire live tree (preserves cache + env + data):
+`img_cache` is not under `data/`. Cache keys stay `thumbnail_<id>_<space>` and `original_<id>_<space>`.
 
-   ```bash
-   cp -a MMM-SynPhotoSlideshow MMM-SynPhotoSlideshow.bak-$(date +%Y%m%d)
-   ```
+## Install strategy (verified)
 
-3. Deploy new code into a **staging** directory first, e.g. `MMM-SynPhotoSlideshow.next`, **or** rsync over the live tree while excluding runtime data:
+`package.json` `postinstall` is `npm run build` (`rollup -c`). `rollup` and `typescript` are devDependencies.
 
-   ```bash
-   rsync -a --delete \
-     --exclude '.env' \
-     --exclude 'img_cache/' \
-     --exclude 'photo_metadata.json' \
-     --exclude 'photo_metadata.json.backup' \
-     --exclude 'data/' \
-     --exclude 'node_modules/' \
-     /path/to/release/MMM-SynPhotoSlideshow/ \
-     MMM-SynPhotoSlideshow/
-   ```
+| Command                                      | Result on the dev-PC temp copy                                                                 |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `npm ci --omit=dev`                          | **Exit 1.** postinstall cannot find `rollup`. Do not use this as the install.                 |
+| `npm ci` then `npm run build`                | **Exit 0.** Produces `MMM-SynPhotoSlideshow.js` and `node_helper.js`.                          |
+| `npm prune --omit=dev` after that build      | **Exit 0.** axios, sharp and exiftool-vendored remain. rollup and typescript are removed.     |
 
-4. Install native ARM64 deps **on the Pi** (do not copy Windows `node_modules`):
+Run tests **before** `npm prune --omit=dev`. Prune removes Jest and TypeScript.
 
-   ```bash
-   cd MMM-SynPhotoSlideshow
-   npm ci --omit=dev   # preferred once verified; else npm ci
-   npm run build
-   ```
+Set `HUSKY=0` when the staging tree is not a git checkout. `prepare` runs Husky.
 
-5. Leave `PLAYBACK_IMPORT_LEGACY_TRACKER=false` unless intentionally migrating trackers once.
-6. If source fingerprint changes, expect a **new clean playback cycle**; otherwise state restores from `data/`.
-7. `pm2 start mm` (or `pm2 restart mm`)
-8. Health checks (below). Keep `MMM-SynPhotoSlideshow.bak-*` until the next successful day of runtime.
-9. Only then remove or archive the backup (still prefer `mv` to an archive disk over `rm -rf`).
+## Steps
 
-## Health checks
+Work only after Gate 4 approval. Read [ROLLBACK.md](ROLLBACK.md) first.
 
-- Catalog scan `complete` or offline restore with matching source fingerprint
-- Cache hit path works with NAS temporarily unreachable (IR33)
-- Diagnostics (if enabled) show real counters, not placeholders
-- No credential material in logs
-- `img_cache` size did not collapse to empty
+### 1. Prepare the new tree outside the live module
 
-## Immediate rollback
+```bash
+mkdir -p /home/pi/staging
+# Place the release at:
+#   /home/pi/staging/MMM-SynPhotoSlideshow-<sha>
+# Do not unpack it into the live module directory.
+```
 
-See [ROLLBACK.md](ROLLBACK.md) – directory swap only; no `rm -rf` of the live module.
+The staging tree must not contain the production `.env`, `img_cache`, or `data/`.
+
+### 2. Install dependencies on the Pi (ARM64)
+
+```bash
+cd /home/pi/staging/MMM-SynPhotoSlideshow-<sha>
+export HUSKY=0
+npm ci
+```
+
+### 3. Build in staging
+
+`npm ci` already runs the build via postinstall. Run it again so a failed bundle is obvious:
+
+```bash
+npm run build
+test -f MMM-SynPhotoSlideshow.js
+test -f node_helper.js
+```
+
+### 4. Check the build and the tests you can afford
+
+Before prune, with devDependencies still present:
+
+```bash
+npx tsc --noEmit
+# Focused regression if RAM allows. The full suite is large for a 4 GB Pi.
+# Example:
+# npx jest src/regression/playback/IR46-journal-new-photo-replay.regression.test.ts --no-coverage
+```
+
+Do not start `mm` yet.
+
+### 5. Stop MagicMirror
+
+```bash
+pm2 stop mm
+pm2 status mm
+```
+
+`mm` must be stopped before any runtime directory moves. Nothing else may write `img_cache`, `photo_metadata.json`, or `data/` during the swap.
+
+### 6. Rename the live module (reversible)
+
+```bash
+cd /home/pi/MagicMirror/modules
+STAMP=$(date +%Y%m%d%H%M)
+mv MMM-SynPhotoSlideshow "MMM-SynPhotoSlideshow.prev-${STAMP}"
+```
+
+The previous code, `node_modules`, `.env`, cache, metadata and `data/` are now inside `MMM-SynPhotoSlideshow.prev-${STAMP}`. Nothing was deleted.
+
+### 7. Move runtime data onto the new tree
+
+Same filesystem. `mv`, not `cp` and not `rsync`, for the cache.
+
+```bash
+PREV="/home/pi/MagicMirror/modules/MMM-SynPhotoSlideshow.prev-${STAMP}"
+mv /home/pi/staging/MMM-SynPhotoSlideshow-<sha> \
+  /home/pi/MagicMirror/modules/MMM-SynPhotoSlideshow
+LIVE=/home/pi/MagicMirror/modules/MMM-SynPhotoSlideshow
+
+mv "$PREV/.env" "$LIVE/.env"
+mv "$PREV/img_cache" "$LIVE/img_cache"
+mv "$PREV/photo_metadata.json" "$LIVE/photo_metadata.json"
+test -f "$PREV/photo_metadata.json.backup" && \
+  mv "$PREV/photo_metadata.json.backup" "$LIVE/photo_metadata.json.backup"
+test -d "$PREV/data" && mv "$PREV/data" "$LIVE/data"
+test -f "$PREV/filesShownTracker.txt" && \
+  mv "$PREV/filesShownTracker.txt" "$LIVE/filesShownTracker.txt"
+```
+
+`/home/pi/MagicMirror/filesShownTracker.txt` stays where it is.
+
+Skip a `mv` when the destination already exists. Do not overwrite production runtime files with empty staging placeholders.
+
+**Single-NAS playback progress.** This release always stores catalog, playback state and journal under `data/instances/<instanceKey>/` when an instance key is in use (it is, for every reliable-playback start). Flat files directly in `data/` are not selected automatically. For the existing single-NAS install, set this in `.env` for the **first** start only:
+
+```bash
+PLAYBACK_MIGRATE_LEGACY_DATA=true
+```
+
+That copies `catalog.json`, `playback-state.json` and `playback-journal.log` once into the instance directory and writes `legacy-flat-data.migrated`. It does not delete the flat originals and does not touch `img_cache`. After a healthy start, set the flag back to `false`. A second start does not merge again because of the marker.
+
+A catalog file with no `sourceFingerprint` is not loaded as the offline catalog. The next successful scan writes a catalog that carries the source identity. Image bytes already in `img_cache` stay valid.
+
+Leave `PLAYBACK_IMPORT_LEGACY_TRACKER=false` unless a tracker import was planned separately.
+
+### 8. Activate
+
+`mm` is still stopped.
+
+```bash
+cd /home/pi/MagicMirror/modules/MMM-SynPhotoSlideshow
+npm prune --omit=dev
+pm2 start mm
+```
+
+### 9. Health checks
+
+- `pm2 status mm` shows the process online
+- logs show a completed catalog scan, or an offline restore whose source fingerprint matches
+- one image is displayed and acknowledged
+- `du -sh img_cache` is still on the order of 22 GB, not an empty directory
+- `.env` is present and is not in git
+- logs contain no passwords, session ids or share tokens
+
+### 10. Failure
+
+Follow [ROLLBACK.md](ROLLBACK.md) while `mm` is stopped. Move `img_cache`, `.env`, metadata and `data/` back onto the previous tree **before** that tree becomes the live name again.
+
+## Not part of this procedure
+
+- `cp -a` of the module directory (that copies the 22 GB cache)
+- `rsync` onto the live module while it is the running tree
+- `rm -rf` of the live module, the cache, or the previous tree
+- `npm ci --omit=dev` as the install command
+- `npm audit fix --force`
+- copying `node_modules` from the development PC
+- any step executed from this repository session onto `mm2`

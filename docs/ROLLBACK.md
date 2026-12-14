@@ -1,64 +1,76 @@
-# Rollback (mm2) – IR50 safe procedure
+# Rollback (mm2) – IR50 directory swap
 
-**Only after an approved deploy.** Gate 3 / Release Closure does **not** deploy.
+**Only after an approved deploy.** This release does not deploy and does not run anything on `mm2`.
 
-**IR50:** Never use `rm -rf` on the live module directory. That can destroy `img_cache`, `.env`, `photo_metadata.json`, and `data/` if the backup strategy was incomplete.
+Rollback is a rename plus moving runtime data back. There is no `rm -rf`, no `cp -a` of `img_cache`, and no `rsync` onto a live tree.
 
-## Safe fast rollback (directory swap)
+`mm` stays stopped for the whole swap so the previous tree and the failed tree are never both writers of `img_cache`, `photo_metadata.json`, or `data/`.
 
-Assumes deploy created `MMM-SynPhotoSlideshow.bak-YYYYMMDD` **beside** the live module (same parent).
+## Layout after a failed activate
+
+```text
+/home/pi/MagicMirror/modules/MMM-SynPhotoSlideshow
+    the new code, currently holding .env, img_cache, metadata and data/
+/home/pi/MagicMirror/modules/MMM-SynPhotoSlideshow.prev-<STAMP>
+    the previous code and its node_modules, without those runtime directories
+```
+
+The previous tree must receive the runtime data before it is renamed back to the live path. Starting the old code against an empty module directory would miss the cache.
+
+## Steps
 
 ```bash
 cd /home/pi/MagicMirror/modules
 pm2 stop mm
+pm2 status mm
 
-# 1) Park the failing tree without deleting it
-mv MMM-SynPhotoSlideshow MMM-SynPhotoSlideshow.failed-$(date +%Y%m%d%H%M)
+STAMP=<the stamp used at deploy>
+PREV="MMM-SynPhotoSlideshow.prev-${STAMP}"
+LIVE="MMM-SynPhotoSlideshow"
+FAIL="MMM-SynPhotoSlideshow.failed-$(date +%Y%m%d%H%M)"
 
-# 2) Restore the known-good backup name
-mv MMM-SynPhotoSlideshow.bak-YYYYMMDD MMM-SynPhotoSlideshow
+# Runtime data moves back onto the previous tree. mv is a rename on the same filesystem.
+test -f "$LIVE/.env" && mv "$LIVE/.env" "$PREV/.env"
+test -d "$LIVE/img_cache" && mv "$LIVE/img_cache" "$PREV/img_cache"
+test -f "$LIVE/photo_metadata.json" && mv "$LIVE/photo_metadata.json" "$PREV/photo_metadata.json"
+test -f "$LIVE/photo_metadata.json.backup" && \
+  mv "$LIVE/photo_metadata.json.backup" "$PREV/photo_metadata.json.backup"
+test -d "$LIVE/data" && mv "$LIVE/data" "$PREV/data"
+test -f "$LIVE/filesShownTracker.txt" && \
+  mv "$LIVE/filesShownTracker.txt" "$PREV/filesShownTracker.txt"
 
-# 3) If the failed tree held a larger/newer cache you must keep, copy it back
-#    ONLY after verifying paths (example – adjust after inspection):
-# rsync -a --ignore-existing MMM-SynPhotoSlideshow.failed-*/img_cache/ MMM-SynPhotoSlideshow/img_cache/
+# Park the failed code. Do not delete it.
+mv "$LIVE" "$FAIL"
+mv "$PREV" "$LIVE"
 
 pm2 start mm
 ```
 
-## If backup omitted runtime data
+`/home/pi/MagicMirror/filesShownTracker.txt` was never moved during deploy and needs no restore.
 
-Prefer **copy into** the restored tree; do not delete the failed tree until health checks pass:
+Keep `MMM-SynPhotoSlideshow.failed-*` until the restored process has displayed an image. It still contains the new code and its `node_modules`. It should no longer contain `img_cache` or `.env`.
 
-```bash
-# Examples – run only after confirming source paths exist
-cp -a MMM-SynPhotoSlideshow.failed-*/.env MMM-SynPhotoSlideshow/.env
-cp -a MMM-SynPhotoSlideshow.failed-*/photo_metadata.json MMM-SynPhotoSlideshow/
-rsync -a MMM-SynPhotoSlideshow.failed-*/img_cache/ MMM-SynPhotoSlideshow/img_cache/
-rsync -a MMM-SynPhotoSlideshow.failed-*/data/ MMM-SynPhotoSlideshow/data/
-```
+## If a runtime path is already on the previous tree
 
-## Playback state only (optional)
+Do not `mv` over an existing destination. Inspect both trees first (`ls`, `du -sh img_cache`). Two copies of the cache mean a deploy step was repeated. Stop and choose the directory whose size is still ~22 GB. Do not delete either copy as part of this document.
 
-If slideshow resumes but progress is wrong after a fingerprint change, remove **only** playback state files (not the image cache):
+## Health checks after rollback
 
-```bash
-# Inspect first
-ls -la /home/pi/MagicMirror/modules/MMM-SynPhotoSlideshow/data/
-# Then, if intentional:
-# rm -f /home/pi/MagicMirror/modules/MMM-SynPhotoSlideshow/data/playback-*.json
-```
+- `pm2 logs mm` shows the module loading, without an authentication loop
+- one image displays
+- `du -sh /home/pi/MagicMirror/modules/MMM-SynPhotoSlideshow/img_cache` is still ~22 GB
+- `.env` is present
+
+## Playback progress only
+
+A source-fingerprint change can start a fresh cycle while the cache remains. Do not delete `img_cache` to fix playback progress. Inspect `data/instances/` before removing any playback file, and only remove a playback file when that reset is intentional. This rollback procedure does not delete those files.
 
 ## Do not
 
-- `rm -rf MMM-SynPhotoSlideshow` while it still holds `img_cache` / `.env` / metadata
-- Delete `img_cache` during rollback
-- Commit or copy production `.env` into git
-- Use `git push --force` from the development PC as a rollback mechanism
-- Deploy or rollback without Gate 4 / operator approval
-
-## After rollback health checks
-
-- `pm2 logs mm` – module loads, no auth loops
-- First image displays; ACK path healthy
-- Cache size roughly unchanged
-- `.env` still present and untracked
+- `rm -rf` the live module, `img_cache`, `.env`, metadata, or `data/`
+- `cp -a` the module as a backup (that duplicates the cache)
+- `rsync` a new tree onto the directory `mm` is serving
+- start `mm` while runtime data is still only on the failed tree
+- commit production `.env`
+- use `git push` from the development PC as a rollback
+- roll back without Gate 4 / operator approval

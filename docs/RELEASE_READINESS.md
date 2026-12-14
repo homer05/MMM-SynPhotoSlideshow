@@ -7,56 +7,78 @@
 
 ## Verdict
 
-| Gate                            | Status                                                                 |
-| ------------------------------- | ---------------------------------------------------------------------- |
-| Gate 3 Release Closure (dev PC) | **Ready for Gate 4 approval discussion** with documented residuals     |
-| Gate 3 “fully closed on mm2”    | **No** – IR11, Pi metrics, live Synology, live MagicMirror socket open |
-| Production deploy               | **Blocked** until Gate 4 explicit approval                             |
+| Gate                         | Status                                                                                          |
+| ---------------------------- | ----------------------------------------------------------------------------------------------- |
+| IR46–IR49 code               | **Fixed** on this branch and covered by regression tests through the real store and controller |
+| IR50 deploy/rollback docs    | **Corrected.** Sequence verified in a temp copy on the dev PC. **Not executed on mm2**         |
+| Production `npm audit`       | **2 high remain** (`sharp`, `exiftool-vendored`). Both fixes are major. Not applied            |
+| Mandatory tests              | **Pass** – 84 suites / 704 tests, allowlist 0, both test reports 0 unexpected                  |
+| Production deploy            | **Blocked** until Gate 4 explicit approval                                                     |
+| Closed on mm2                | **No** – IR11, Pi metrics, live Synology, live MagicMirror socket                              |
 
 ## Release Closure work packages
 
 | WP  | Topic                         | Commit    | Result                                               |
 | --- | ----------------------------- | --------- | ---------------------------------------------------- |
 | 1   | Clear 46 legacy unit failures | `d5e3816` | **Done** – allowlist 0                               |
-| 2   | IR46–IR49                     | `ace8a5a` | **Blocked** – IDs undefined; see IR46_IR49_STATUS.md |
+| 2   | IR46–IR49                     | `ace8a5a` | Superseded – definitions arrived later; see remediation |
 | 3   | F23 metadata write races      | `e736ee1` | **Done**                                             |
 | 4   | Integration E2E S01–S30       | `981a4c0` | **Done** (synthetic)                                 |
 | 5   | npm ci / tsc / rollup / jest  | `3088dfd` | **Done** – 80 suites / 696 tests                     |
 | 6   | Security audit                | `1ac7a43` | **Done** – inventory; no force-fix                   |
-| 7   | IR50 deploy/rollback docs     | `d96c0c9` | **Done** – no live `rm -rf` procedure                |
+| 7   | IR50 deploy/rollback docs     | `d96c0c9` | Superseded – that revision still had `cp -a` and rsync-over-live |
 | 8   | RELEASE_READINESS             | `4b839c1` | **Done** – this document                             |
 
-## Toolchain evidence (dev PC)
+## Blocker remediation (after `c5dd09a`)
 
-| Check           | Result                               |
-| --------------- | ------------------------------------ |
-| `npm ci`        | Pass (982 packages)                  |
-| `tsc --noEmit`  | Pass                                 |
-| `rollup -c`     | Pass (`node_helper.js` produced)     |
-| Jest full suite | Pass – 696/696                       |
-| `test:report`   | Pass – 0 unexpected / 0 known legacy |
+| Finding | Commit    | Result                                                                 |
+| ------- | --------- | ---------------------------------------------------------------------- |
+| IR46    | `2b64462` | ACK journal restores new-photo priority fields. Idempotent replay     |
+| IR47–49 | `7d17335` | Instance isolation, empty catalog, single-flight next image           |
+| axios   | `35ebd7c` | 1.13.2 → 1.22.0 inside `^1.7.7`. form-data 4.0.7, follow-redirects 1.16.3 |
+| IR50    | docs      | Staging swap. Definitions: [INDEPENDENT_REVIEW_FINDINGS.md](INDEPENDENT_REVIEW_FINDINGS.md) |
+
+Definitions that authorized the work are copied in full in [INDEPENDENT_REVIEW_FINDINGS.md](INDEPENDENT_REVIEW_FINDINGS.md).
+
+## Toolchain evidence (dev PC, this remediation)
+
+| Check                    | Result                                                                 |
+| ------------------------ | ---------------------------------------------------------------------- |
+| `npm ci`                 | Pass – added 983 packages, audited 984                                 |
+| `tsc --noEmit`           | Pass                                                                   |
+| `npm run build`          | Pass                                                                   |
+| `npm run test:unit`      | Pass – 84 suites / 704 tests                                           |
+| `npm run test:report`    | Pass – 704 passed, 0 unexpected, known legacy 0                        |
+| `npm run test:report:fixed` | Pass – 704 passed, 0 unexpected                                     |
+| `npm audit --omit=dev`   | Exit 1 by design – 2 high (`sharp`, `exiftool-vendored`), no critical  |
+| Allowlist                | `scripts/known-test-failures.json` count remains 0                     |
+
+Jest printed one non-failing worker teardown warning (`force exited`) after the suite had already passed. It is not an allowlisted failure and not a failed test.
+
+`npm ci --omit=dev` was verified separately in a temporary copy: **exit 1**, `rollup` not found, because `postinstall` is `npm run build`. The working runtime sequence is `npm ci`, `npm run build`, `npm prune --omit=dev` (bundles present, rollup and typescript removed, axios/sharp/exiftool-vendored kept). That sequence was not run on `mm2`.
 
 ## Security
 
-- Code: F20 disabled, F23 locked, F27 redaction, IR35 isolation.
-- `npm audit`: 42 findings; prod-relevant axios/sharp/exiftool-vendored high; critical in `cross-spawn` (tooling). No `audit fix --force` under freeze. Details: [SECURITY_AUDIT.md](SECURITY_AUDIT.md).
+- Code: F20 disabled, F23 locked, F27 redaction, IR47 instance isolation.
+- Production audit after the axios update: **2 high**, both major-only. Full tree: 1 critical (`cross-spawn`, tooling), 15 high, 22 moderate, 1 low (39). No `audit fix --force`. Details: [SECURITY_AUDIT.md](SECURITY_AUDIT.md).
 
 ## Must remain open (do not wave)
 
 1. **IR11** – Operator maps productive mm2 build ↔ baseline commit.
-2. **IR46–IR49** – Definitions never supplied; blocked pending review text.
-3. **Raspberry Pi** IR42 – SD write / heap / wear on device.
-4. **Live Synology** validation (explicitly out of RC scope).
-5. **Live MagicMirror socket** on mm2 (synthetic FE ACK only).
-6. **Dependency upgrades** (axios / sharp majors) – Gate 4 hygiene.
-7. **Gate 4 approval** before any mm2 install.
+2. **Raspberry Pi** IR42 – SD write / heap / wear on device.
+3. **Live Synology** validation (explicitly out of scope; FakeSynologyNas only).
+4. **Live MagicMirror socket** on mm2 (synthetic FE ACK only).
+5. **sharp 0.35.6 and exiftool-vendored 39.5.0** – major upgrades, not applied.
+6. **First boot of the single-NAS install** must set `PLAYBACK_MIGRATE_LEGACY_DATA=true` once if playback files still live in flat `data/`. The flag does not copy `img_cache`.
+7. **Gate 4 approval** before any mm2 install. Use [DEPLOYMENT.md](DEPLOYMENT.md), not a cache-wide `cp -a`.
 
 ## Operator checklist before Gate 4 deploy
 
 - [ ] IR11 mapping recorded
 - [ ] Backup strategy rehearsed using [DEPLOYMENT.md](DEPLOYMENT.md) + [ROLLBACK.md](ROLLBACK.md) (IR50)
 - [ ] `.env` / `img_cache` / `photo_metadata.json` / `data/` preservation confirmed
-- [ ] ARM64 `npm ci` plan on-device (no Windows `node_modules` copy)
+- [ ] On the Pi: `npm ci`, `npm run build`, tests, then `npm prune --omit=dev`. Do not use `npm ci --omit=dev` (postinstall needs Rollup)
+- [ ] `PLAYBACK_MIGRATE_LEGACY_DATA=true` for the first start only, if playback files are still in flat `data/`
 - [ ] Acknowledge remaining npm audit residual risk
 - [ ] Explicit Gate 4 written approval
 

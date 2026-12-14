@@ -1,7 +1,7 @@
 # Gate 3 Review – Final Correctness, Hardening & Release Readiness
 
 **Branch:** `feature/reliable-playback`  
-**Verdict:** **NOT CLOSED** – mandatory acceptance criteria remain open (see below).  
+**Verdict:** **NOT CLOSED for deploy.** IR46–IR50 are addressed on the dev PC. IR11, Pi measurements, live NAS, the live MagicMirror socket, and two major dependency upgrades remain open.  
 **Date:** 2026-12-14  
 **Environment:** Windows 10 / Node 22.24.0 portable (not Raspberry Pi `mm2`, not a real Synology).
 
@@ -24,7 +24,7 @@
 | IR32      | P0       | **Fixed**      | Journal replay requires matching `sourceFingerprint`                               |
 | IR33      | P0       | **Fixed**      | Cache-first `ImageProcessor.readFile` without NAS                                  |
 | IR34      | P0       | **Fixed**      | Fail journal restores retries / quarantine                                         |
-| IR35      | P0       | **Fixed**      | Account/share/instance fingerprint + data isolation; legacy flat `data/` preserved |
+| IR35      | P0       | **Fixed**      | Account/share/instance fingerprint. IR47: instance keys never share flat `data/`; cache keys unchanged |
 | IR36      | P0       | **Fixed**      | `reconcile` preserves source/journal/diagnostics                                   |
 | IR37      | P0       | **Fixed**      | Bounded NAS recovery scheduler after failure budget                                |
 | IR38      | P0       | **Fixed**      | Empty-start catalog retry + bootstrap on first complete scan                       |
@@ -39,17 +39,20 @@
 | IR22      | P0       | **Fixed**      | album/tag/shared/all via `listBrowseItemPage`                                      |
 | IR30      | P0       | **Fixed**      | RC WP1 (`d5e3816`): known-test-failures allowlist emptied; 4 legacy suites green   |
 | IR11      | P0       | **Open**       | Production build ↔ baseline mapping is operator-owned                             |
-| IR46–IR49 | —        | **Blocked**    | Definitions missing – see [IR46_IR49_STATUS.md](IR46_IR49_STATUS.md)               |
-| IR50      | P1       | **Fixed**      | RC WP7 (`d96c0c9`) – safe swap / rsync excludes; no live `rm -rf`                  |
+| IR46      | P1       | **Fixed**      | `2b64462` – journal replay restores new-photo counters, keys and history          |
+| IR47      | P0       | **Fixed**      | `7d17335` – per-instance data dir; catalog without matching source id is rejected |
+| IR48      | P0       | **Fixed**      | `7d17335` – successful empty catalog clears pending; refill resumes               |
+| IR49      | P0       | **Fixed**      | `7d17335` – display reserved before cycle-transition await                        |
+| IR50      | P0       | **Fixed (docs)** | Staging swap only. No `cp -a` of `img_cache`, no rsync onto the live tree. Not run on mm2 |
 
 ## Mandatory acceptance criteria
 
 | Criterion                                    | Result                                                                                                                 |
 | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `npm ci` successful                          | **Pass** (RC WP5) – 982 packages                                                                                       |
-| TypeScript build                             | **Pass** (`tsc --noEmit`)                                                                                              |
-| Rollup build                                 | **Pass** (RC WP5) – `node_helper.js` / module bundle                                                                   |
-| Full green mandatory suite                   | **Pass** (RC WP5) – 80 suites / 696 tests; known-test-failures=0                                                       |
+| `npm ci` successful                          | **Pass** (re-run after IR46–IR50) – 983 packages added, 984 audited                                                    |
+| TypeScript build                             | **Pass** (`tsc --noEmit` after axios 1.22.0)                                                                           |
+| Rollup build                                 | **Pass** – `MMM-SynPhotoSlideshow.js` and `node_helper.js`                                                             |
+| Full green mandatory suite                   | **Pass** – 84 suites / 704 tests; known-test-failures=0; `test:report` and `test:report:fixed` unexpected=0            |
 | Independently reproduced P0s IR32–IR41,17,22 | **Pass** (unit/regression)                                                                                             |
 | No cross-source journal                      | **Pass** (IR32)                                                                                                        |
 | Offline cache playback                       | **Pass** (IR33 regression; not live MagicMirror+NAS-off on mm2)                                                        |
@@ -61,13 +64,13 @@
 
 ## Open acceptance criteria (must not be waved into “Gate 3 success”)
 
-1. **IR30** – **Fixed** (RC WP1).
-2. **IR11** – Operator mapping of productive build to development baseline.
-3. **F23** – **Fixed** (RC WP3).
-4. **Full 30 E2E scenarios** – **Fixed (synthetic, RC WP4)**; live mm2 socket still open.
-5. **Raspberry Pi** write amplification, heap, and SD wear measurements.
-6. **Live Synology** validation (explicitly out of scope here; FakeSynologyNas only).
-7. **Rollup + `npm ci` + `npm run test:report`** – **Pass** (RC WP5).
+1. **IR11** – Operator mapping of productive build to development baseline.
+2. **Raspberry Pi** write amplification, heap, and SD wear measurements.
+3. **Live Synology** validation (explicitly out of scope here; FakeSynologyNas only).
+4. **Live MagicMirror socket** on mm2.
+5. **sharp 0.34.5 and exiftool-vendored 23.7.0** – fixes are major upgrades and were not applied. See [SECURITY_AUDIT.md](SECURITY_AUDIT.md).
+6. **Gate 4 approval** before any step in [DEPLOYMENT.md](DEPLOYMENT.md).
+7. **Single-NAS playback files** in flat `data/` move into `data/instances/<instanceKey>/` only when `PLAYBACK_MIGRATE_LEGACY_DATA=true` once. `img_cache` is not part of that copy.
 
 ## Safety
 

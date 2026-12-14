@@ -1,54 +1,83 @@
-# Security Audit (Gate 3 Release Closure WP6)
+# Security Audit (release-candidate close)
 
 **Date:** 2026-12-14  
 **Branch:** `feature/reliable-playback`  
-**Method:** `npm audit` after successful `npm ci` (Node 22.24.0 portable, Windows).  
-**Scope:** Dependency CVE inventory + prior code findings. **No** production penetration test, **no** real NAS, **no** mm2 changes.  
-**Feature Freeze:** No `npm audit fix --force` applied (would pull major-breaking jest/sharp upgrades).
+**Node:** 22.24.0 portable, Windows dev PC  
+**Not done:** production penetration test, real NAS, any change on `mm2`, `npm audit fix --force`, major upgrades.
 
-## Summary (`npm audit`)
+## Commands
 
-| Severity  | Count  |
-| --------- | ------ |
-| Critical  | 1      |
-| High      | 17     |
-| Moderate  | 23     |
-| Low       | 1      |
-| **Total** | **42** |
+```text
+npm audit                  full tree, after the axios lockfile update
+npm audit --omit=dev       production dependencies only
+```
 
-Artifacts: `output/security-audit-npm.txt`, `output/security-audit-npm.json` (local, not committed).
+`npm audit fix --force` was not run.
 
-## Production-path packages of interest
+## Production dependencies (`npm audit --omit=dev`)
 
-| Package             | Role                 | Audit note                                                              |
-| ------------------- | -------------------- | ----------------------------------------------------------------------- |
-| `axios`             | Synology HTTP client | **High** – multiple advisories in 1.x range; upgrade planned for Gate 4 |
-| `sharp`             | Image resize         | Advisories require major bump (`0.35.x`) – defer; re-test on Pi ARM64   |
-| `exiftool-vendored` | EXIF                 | No direct critical finding called out in this audit slice               |
-| `node-cache`        | Cache index          | No direct finding in top slice                                          |
+After moving axios from 1.13.2 to 1.22.0 (still inside the declared `^1.7.7` range):
 
-Most of the 42 findings are **devDependency** tooling (Jest, Babel, ESLint, ws via test stack). They do not ship inside the MagicMirror runtime helper on mm2 when only production `dependencies` are installed — but `npm ci` on device currently installs the full tree unless a production install strategy is used.
+| Severity | Count |
+| -------- | ----- |
+| Critical | 0     |
+| High     | 2     |
+| Moderate | 0     |
+| Low      | 0     |
+| **Total** | **2** |
 
-## Application findings (code)
+| Package             | Installed | Production role        | Fix available                         | Decision                                      |
+| ------------------- | --------- | ---------------------- | ------------------------------------- | --------------------------------------------- |
+| `axios`             | 1.22.0    | Synology HTTP          | Cleared inside 1.x                    | **Applied** (lockfile only; range unchanged)  |
+| `follow-redirects`  | 1.16.3    | axios transitive       | Cleared with the axios update         | **Applied**                                   |
+| `form-data`         | 4.0.7     | axios transitive       | Cleared (was 4.0.4, high CRLF)        | **Applied**                                   |
+| `sharp`             | 0.34.5    | Image resize           | 0.35.6, flagged **semver major**      | **Not applied**                               |
+| `exiftool-vendored` | 23.7.0    | EXIF                   | 39.5.0, flagged **semver major**      | **Not applied**                               |
+| `dotenv`            | 16.6.1    | env file               | No finding in this omit=dev audit     | Unchanged                                     |
+| `exifr`             | 7.1.3     | EXIF (browser path)    | No finding in this omit=dev audit     | Unchanged                                     |
+| `node-cache`        | 5.1.2     | Cache index            | No finding in this omit=dev audit     | Unchanged                                     |
+| `exif-js`           | 2.3.0     | EXIF (legacy)          | No finding in this omit=dev audit     | Unchanged                                     |
 
-| ID / topic              | Status                                                     |
-| ----------------------- | ---------------------------------------------------------- |
-| F20 playVideo `exec`    | **Mitigated** – disabled; socket path rejected             |
-| F23 metadata write race | **Fixed** (RC WP3)                                         |
-| F27 base64 / long logs  | **Mitigated** – Logger redacts                             |
-| IR35 data isolation     | **Fixed**                                                  |
-| Login POST hardening    | **Open** – not re-audited this WP                          |
-| Cache path traversal    | **Open** – key scheme unchanged; no new hardening          |
-| `_sid` in thumbnail URL | **Accepted risk** – runtime only; not persisted in catalog |
-| Deploy `rm -rf` docs    | **IR50** – corrected (safe swap / rsync)                   |
+The same omit=dev audit **before** the axios update reported 5 findings (4 high, 1 moderate): axios, follow-redirects, form-data, sharp, exiftool-vendored.
 
-## Decisions (Feature Freeze)
+Reconfirmed after `npm ci` in the final validation: `npm audit --omit=dev` exits 1 and reports only those two high findings. That exit code is the audit tool reporting vulnerabilities. It is not a failed install. `npm audit fix --force` was not run.
 
-1. **Do not** run `npm audit fix --force` on this branch (breaks jest major / sharp major).
-2. **Do** document axios/sharp upgrades as Gate 4 / dependency hygiene work.
-3. **Do** prefer `npm ci --omit=dev` on mm2 for runtime installs once verified (DEPLOYMENT.md).
-4. Credentials policy unchanged: no `.env`, `_sid`, share tokens, real PII in git.
+### Why sharp and exiftool-vendored stay
 
-## Residual risk (honest)
+Both published fixes are major bumps. `sharp` 0.35 changes the native libvips build and must be retested on the Pi ARM64. `exiftool-vendored` 39 replaces the vendored binary and the package itself warns that only the latest major is supported. Neither bump is a patch or a minor inside the ranges this branch already accepts. They are residual risk, not this release's dependency change.
 
-Dependency CVEs remain until deliberate upgrades. Runtime risk is dominated by **axios** (outbound NAS HTTP) and any future re-enablement of shell/video paths (currently disabled).
+`sharp` advisories in this audit are inherited native-library issues (libvips, libheif, librsvg). `exiftool-vendored` is argument injection via newline characters in tag names. The module does not pass untrusted tag names from the MagicMirror UI into exiftool; the residual is still real if a filename or tag value can carry a newline into that API.
+
+## Full tree (`npm audit`, includes devDependencies)
+
+| Severity | Count |
+| -------- | ----- |
+| Critical | 1     |
+| High     | 15    |
+| Moderate | 22    |
+| Low      | 1     |
+| **Total** | **39** |
+
+Down from 42 before the axios update (1 critical, 17 high, 23 moderate, 1 low).
+
+The critical finding is `cross-spawn` in the tooling graph. High findings that are not the two production packages above are build and test tools (`rollup`, `glob`, `minimatch`, `ws`, Babel, ESLint plugins, and similar). Several have non-major fixes. They were **not** applied: `npm prune --omit=dev` removes them from the runtime tree, and a blanket `npm audit fix` would rewrite the test toolchain under Feature Freeze. Re-audit those when the toolchain is next touched on purpose.
+
+## Application findings
+
+| Topic                    | Status                                                                 |
+| ------------------------ | ---------------------------------------------------------------------- |
+| F20 playVideo `exec`     | Mitigated – disabled; socket path rejected                            |
+| F23 metadata write race  | Fixed                                                                  |
+| F27 long-payload logs    | Mitigated – Logger redacts                                             |
+| IR35 / IR47 data isolation | Fixed – instance directories; catalog requires source fingerprint    |
+| IR50 deploy              | Documented staging swap. No `cp -a` of `img_cache`, no rsync-over-live |
+| Login POST hardening     | Open – not re-audited in this pass                                     |
+| Cache path traversal     | Open – key scheme unchanged                                            |
+| `_sid` in thumbnail URL  | Accepted risk – runtime only; not stored in the catalog                |
+
+## Residual risk
+
+1. `sharp` 0.34.5 and `exiftool-vendored` 23.7.0 stay until a planned major upgrade is tested on ARM64.
+2. Dev-tool CVEs stay in the development install. The Pi runtime procedure prunes devDependencies after the build.
+3. `npm ci --omit=dev` does **not** produce a working install today, because postinstall runs Rollup. The runtime install is `npm ci`, `npm run build`, then `npm prune --omit=dev`. See [DEPLOYMENT.md](DEPLOYMENT.md).
+4. No claim is made about a live NAS or about `mm2`.

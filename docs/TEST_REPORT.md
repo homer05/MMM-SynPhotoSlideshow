@@ -33,6 +33,33 @@ See [E2E_SCENARIO_MATRIX.md](E2E_SCENARIO_MATRIX.md).
 
 **Gap (device):** live MagicMirror socket on `mm2`; Pi SD/heap under real 50k–100k cache.
 
+## IR46–IR49 controller and store tests
+
+Added after the 696-test report. Count is now **704** (84 suites). Allowlist unchanged at 0.
+
+| Test file                                                                              | What it drives                                                                 |
+| -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `src/regression/playback/IR46-journal-new-photo-replay.regression.test.ts`             | Real temp journal and snapshot. Replay, then the next beginDisplay is the new photo |
+| `src/regression/playback/IR47-instance-source-isolation.regression.test.ts`            | Two instance keys with legacy flat files, two accounts, missing/wrong/matching source fingerprint |
+| `src/regression/frontend/IR48-empty-catalog-refresh.regression.test.ts`                | Real `SlideshowController`: photos, ACK, successful empty refresh, later refill |
+| `src/regression/frontend/IR49-cycle-transition-single-flight.regression.test.ts`       | Real controller and engine. `commitCycleTransition` is delayed, then the original runs. Two concurrent `getNextImage()` |
+
+S01–S30 and FE01–FE05 remain. They do not replace these four.
+
+## Final validation (dev PC, 2026-12-14)
+
+| Command                     | Result                                                                 |
+| --------------------------- | ---------------------------------------------------------------------- |
+| `npm ci`                    | Pass (983 packages added, 984 audited)                                 |
+| `npx tsc --noEmit`          | Pass                                                                   |
+| `npm run build`             | Pass                                                                   |
+| `npm run test:unit`         | Pass – 84 suites, 704 tests                                            |
+| `npm run test:report`       | Pass – 0 unexpected, 0 known legacy                                    |
+| `npm run test:report:fixed` | Pass – 0 unexpected                                                    |
+| `npm audit --omit=dev`      | 2 high (`sharp`, `exiftool-vendored`). Exit 1 because findings exist   |
+
+Jest also printed a worker teardown warning (`force exited`) after the counts above. No test failed.
+
 ## Commands used (dev PC)
 
 ```powershell
