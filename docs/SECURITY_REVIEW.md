@@ -15,14 +15,14 @@ Synthetic / code review only. No production penetration test.
 
 ## Open / partial
 
-| Finding                        | Status                                                                    |
-| ------------------------------ | ------------------------------------------------------------------------- |
-| F23 metadata write races       | Not committed (ExifExtractor lint debt)                                   |
-| Login POST                     | Not re-audited in Gate 3                                                  |
-| Dependency audit (`npm audit`) | Not run in Gate 3 Package F                                               |
-| Native ARM64 deps on mm2       | Deployment doc only                                                       |
-| Cache path traversal           | Existing key scheme retained; no new hardening pass                       |
-| Session / `_sid` in URLs       | Thumbnail URL still uses sid at runtime; not persisted in catalog entries |
+| Finding                        | Status                                                                        |
+| ------------------------------ | ----------------------------------------------------------------------------- |
+| F23 metadata write races       | **Fixed** (RC WP3) – `runMetadataMutation` serializes DB RMW; regression test |
+| Login POST                     | Not re-audited in Gate 3                                                      |
+| Dependency audit (`npm audit`) | Not run in Gate 3 Package F                                                   |
+| Native ARM64 deps on mm2       | Deployment doc only                                                           |
+| Cache path traversal           | Existing key scheme retained; no new hardening pass                           |
+| Session / `_sid` in URLs       | Thumbnail URL still uses sid at runtime; not persisted in catalog entries     |
 
 ## Credentials policy
 

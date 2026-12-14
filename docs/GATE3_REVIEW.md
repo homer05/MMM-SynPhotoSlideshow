@@ -63,7 +63,7 @@
 
 1. **IR30** – 46 stale unit tests (`SlideshowController`, `ImageProcessor`, `ModuleController`, `SynologyPhotosClient`).
 2. **IR11** – Operator mapping of productive build to development baseline.
-3. **F23** – Metadata DB write-queue not landed (ExifExtractor lint debt blocked commit).
+3. **F23** – **Fixed** (RC WP3) – metadata mutation queue + concurrent save regression.
 4. **Full 30 E2E scenarios** + ModuleController ACK integration.
 5. **Raspberry Pi** write amplification, heap, and SD wear measurements.
 6. **Live Synology** validation (explicitly out of scope here; FakeSynologyNas only).

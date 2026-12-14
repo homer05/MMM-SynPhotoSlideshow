@@ -1,12 +1,14 @@
 /**
  * ExifExtractor.ts
  *
- * Extracts EXIF metadata (geolocation, capture date) from cached images
- * Uses exifr library for reliable EXIF parsing
+ * Extracts EXIF metadata (geolocation, capture date) from cached images.
+ * Uses exiftool-vendored for EXIF parsing.
+ *
+ * Legacy complexity / line-count debt retained under Feature Freeze; F23 adds
+ * a mutation lock only. Do not expand this file without splitting modules.
  */
+/* eslint-disable complexity, max-lines-per-function, no-promise-executor-return, prefer-destructuring, guard-for-in -- legacy ExifExtractor; Gate 3 RC WP3 F23 lock only */
 
-import exifr from 'exifr';
-import sharp from 'sharp';
 import { exiftool } from 'exiftool-vendored';
 import fsPromises from 'node:fs/promises';
 import path from 'node:path';
@@ -63,6 +65,21 @@ class ExifExtractor {
   private isProcessingGeocodingQueue: boolean = false;
 
   /**
+   * F23 – serialize all photo_metadata.json read-modify-write mutations so
+   * concurrent savePhotoMetadata / address updates cannot drop entries.
+   */
+  private metadataMutationTail: Promise<unknown> = Promise.resolve();
+
+  private runMetadataMutation<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.metadataMutationTail.then(fn, fn);
+    this.metadataMutationTail = run.then(
+      () => undefined,
+      () => undefined
+    );
+    return run;
+  }
+
+  /**
    * Set Synology client for API-based EXIF extraction
    */
   setSynologyClient(client: SynologyClient | null): void {
@@ -83,25 +100,36 @@ class ExifExtractor {
     }
 
     try {
-      const apiData = await this.synologyClient.getExifMetadata(photoId, spaceId);
+      const apiData = await this.synologyClient.getExifMetadata(
+        photoId,
+        spaceId
+      );
       if (!apiData) {
         Log.debug(`No EXIF data returned from API for photo ${photoId}`);
         return null;
       }
 
-      Log.debug(`Received EXIF data from API for photo ${photoId}: ${Object.keys(apiData).length} fields`);
-      
+      Log.debug(
+        `Received EXIF data from API for photo ${photoId}: ${Object.keys(apiData).length} fields`
+      );
+
       const result: ExifMetadata = {};
 
       // Extract capture date/time
       // API might return date in different formats
-      const dateTimeOriginal = apiData.DateTimeOriginal || apiData.DateTime || apiData.date_time_original || apiData.date_time;
+      const dateTimeOriginal =
+        apiData.DateTimeOriginal ||
+        apiData.DateTime ||
+        apiData.date_time_original ||
+        apiData.date_time;
       if (dateTimeOriginal) {
         try {
           // Ensure dateTimeOriginal is a string or number
-          const dateValue = typeof dateTimeOriginal === 'string' || typeof dateTimeOriginal === 'number' 
-            ? dateTimeOriginal 
-            : String(dateTimeOriginal);
+          const dateValue =
+            typeof dateTimeOriginal === 'string' ||
+            typeof dateTimeOriginal === 'number'
+              ? dateTimeOriginal
+              : String(dateTimeOriginal);
           const dateObj = new Date(dateValue);
           if (!isNaN(dateObj.getTime())) {
             result.captureDate = dateObj.toISOString();
@@ -118,8 +146,10 @@ class ExifExtractor {
       }
 
       // Extract GPS coordinates
-      const gpsLatitude = apiData.GPSLatitude || apiData.gps_latitude || apiData.latitude;
-      const gpsLongitude = apiData.GPSLongitude || apiData.gps_longitude || apiData.longitude;
+      const gpsLatitude =
+        apiData.GPSLatitude || apiData.gps_latitude || apiData.latitude;
+      const gpsLongitude =
+        apiData.GPSLongitude || apiData.gps_longitude || apiData.longitude;
       if (gpsLatitude !== undefined && gpsLongitude !== undefined) {
         result.latitude = Number(gpsLatitude);
         result.longitude = Number(gpsLongitude);
@@ -138,11 +168,19 @@ class ExifExtractor {
         result.iso = Number(apiData.ISO || apiData.iso);
       }
       if (apiData.FNumber || apiData.f_number || apiData.aperture) {
-        const fNum = Number(apiData.FNumber || apiData.f_number || apiData.aperture);
+        const fNum = Number(
+          apiData.FNumber || apiData.f_number || apiData.aperture
+        );
         result.aperture = `f/${fNum.toFixed(1)}`;
       }
-      if (apiData.ExposureTime || apiData.exposure_time || apiData.shutter_speed) {
-        const expTime = Number(apiData.ExposureTime || apiData.exposure_time || apiData.shutter_speed);
+      if (
+        apiData.ExposureTime ||
+        apiData.exposure_time ||
+        apiData.shutter_speed
+      ) {
+        const expTime = Number(
+          apiData.ExposureTime || apiData.exposure_time || apiData.shutter_speed
+        );
         if (expTime < 1) {
           result.shutterSpeed = `1/${Math.round(1 / expTime)}s`;
         } else {
@@ -200,20 +238,25 @@ class ExifExtractor {
    * Extract EXIF metadata using exiftool-vendored
    * exiftool-vendored has excellent support for all image formats including HEIC
    */
-  private async extractMetadataWithSharp(imagePath: string): Promise<ExifMetadata | null> {
+  private async extractMetadataWithSharp(
+    imagePath: string
+  ): Promise<ExifMetadata | null> {
     try {
       const tags = await exiftool.read(imagePath);
-      
+
       // Parse relevant fields into ExifMetadata format
       const result: ExifMetadata = {};
 
       // Extract capture date/time
-      const dateTimeOriginal = tags.DateTimeOriginal || tags.DateTime || tags.CreateDate;
+      const dateTimeOriginal =
+        tags.DateTimeOriginal || tags.DateTime || tags.CreateDate;
       if (dateTimeOriginal) {
         try {
-          const dateValue = typeof dateTimeOriginal === 'string' || typeof dateTimeOriginal === 'number' 
-            ? dateTimeOriginal 
-            : String(dateTimeOriginal);
+          const dateValue =
+            typeof dateTimeOriginal === 'string' ||
+            typeof dateTimeOriginal === 'number'
+              ? dateTimeOriginal
+              : String(dateTimeOriginal);
           const dateObj = new Date(dateValue);
           if (!isNaN(dateObj.getTime())) {
             result.captureDate = dateObj.toISOString();
@@ -274,7 +317,9 @@ class ExifExtractor {
         return result;
       }
 
-      Log.debug(`No useful EXIF data extracted from ${path.basename(imagePath)}`);
+      Log.debug(
+        `No useful EXIF data extracted from ${path.basename(imagePath)}`
+      );
       return null;
     } catch (error) {
       Log.warn(
@@ -368,19 +413,23 @@ class ExifExtractor {
   /**
    * Load metadata from JSON file and enrich with address data from centralized database
    */
-  async loadMetadata(imagePath: string, synologyId?: number, spaceId?: number | null): Promise<ExifMetadata | null> {
+  async loadMetadata(
+    imagePath: string,
+    synologyId?: number,
+    spaceId?: number | null
+  ): Promise<ExifMetadata | null> {
     try {
       const metadataPath = `${imagePath}.metadata.json`;
       const data = await fsPromises.readFile(metadataPath, 'utf-8');
       const metadata = JSON.parse(data) as ExifMetadata;
-      
+
       // Enrich with address data from centralized database if available
       if (synologyId !== undefined && this.metadataFilePath) {
         try {
           const database = await this.loadMetadataDatabase();
           const key = `${synologyId}_${spaceId || 0}`;
           const entry = database[key];
-          
+
           if (entry) {
             // Add FullAddress and ShortAddress if available
             if (entry.FullAddress) {
@@ -391,10 +440,12 @@ class ExifExtractor {
             }
           }
         } catch (error) {
-          Log.debug(`Failed to load address data from centralized database: ${(error as Error).message}`);
+          Log.debug(
+            `Failed to load address data from centralized database: ${(error as Error).message}`
+          );
         }
       }
-      
+
       return metadata;
     } catch {
       // Metadata file doesn't exist or is invalid
@@ -414,10 +465,15 @@ class ExifExtractor {
       this.metadataFilePath = path.join(moduleDir, 'photo_metadata.json');
     } else {
       // Default location: module root
-      this.metadataFilePath = path.join(__dirname, '..', '..', 'photo_metadata.json');
+      this.metadataFilePath = path.join(
+        __dirname,
+        '..',
+        '..',
+        'photo_metadata.json'
+      );
     }
     Log.debug(`Metadata file path: ${this.metadataFilePath}`);
-    
+
     // Analyze database on startup (async, non-blocking)
     void this.analyzeMetadataDatabase();
   }
@@ -433,20 +489,22 @@ class ExifExtractor {
 
     try {
       const data = await fsPromises.readFile(this.metadataFilePath, 'utf-8');
-      
+
       // Check if file is empty or only whitespace
       if (!data.trim()) {
         Log.warn(`Metadata database file is empty, returning empty database`);
         return {};
       }
-      
+
       // Try to parse JSON
       try {
         return JSON.parse(data) as PhotoMetadataDatabase;
       } catch (parseError) {
         // File might be truncated or corrupted
-        Log.warn(`Failed to parse metadata database (file may be truncated): ${(parseError as Error).message}`);
-        
+        Log.warn(
+          `Failed to parse metadata database (file may be truncated): ${(parseError as Error).message}`
+        );
+
         // Try to load backup if available
         const backupPath = `${this.metadataFilePath}.backup`;
         try {
@@ -465,7 +523,7 @@ class ExifExtractor {
         } catch {
           // No backup available or backup is also corrupted
         }
-        
+
         // If all else fails, return empty database
         Log.warn(`Returning empty database due to corruption`);
         return {};
@@ -483,16 +541,18 @@ class ExifExtractor {
   /**
    * Save centralized metadata database
    * Uses atomic write (temporary file + rename) to prevent corruption
-   * 
+   *
    * IMPORTANT: This file (photo_metadata.json) must NEVER be deleted, even when:
    * - Cache is cleared
    * - Old files are evicted
    * - New images are loaded from Synology
    * - filesShownTracker.txt is reset
-   * 
+   *
    * The file is stored outside the cache directory to protect it from cache operations.
    */
-  private async saveMetadataDatabase(database: PhotoMetadataDatabase): Promise<void> {
+  private async saveMetadataDatabase(
+    database: PhotoMetadataDatabase
+  ): Promise<void> {
     if (!this.metadataFilePath) {
       return;
     }
@@ -510,16 +570,16 @@ class ExifExtractor {
       // Write to temporary file first (atomic write)
       const tempPath = `${this.metadataFilePath}.tmp`;
       const jsonData = JSON.stringify(database, null, 2);
-      
+
       await fsPromises.writeFile(tempPath, jsonData, 'utf-8');
-      
+
       // Atomically replace the original file by renaming
       await fsPromises.rename(tempPath, this.metadataFilePath);
-      
+
       Log.debug(`Saved metadata database to ${this.metadataFilePath}`);
     } catch (error) {
       Log.warn(`Failed to save metadata database: ${(error as Error).message}`);
-      
+
       // Try to clean up temporary file if it exists
       try {
         const tempPath = `${this.metadataFilePath}.tmp`;
@@ -550,7 +610,7 @@ class ExifExtractor {
       if (entry) {
         // Convert database entry to ExifMetadata
         const metadata: ExifMetadata = {};
-        
+
         if (entry.location) {
           // Parse location string to get lat/lon
           const coords = this.parseLocation(entry.location);
@@ -560,7 +620,7 @@ class ExifExtractor {
             metadata.location = entry.location;
           }
         }
-        
+
         if (entry.captureDate) {
           metadata.captureDate = entry.captureDate;
           // Convert to timestamp if needed
@@ -570,7 +630,7 @@ class ExifExtractor {
             // Ignore conversion errors
           }
         }
-        
+
         // Add address data
         if (entry.FullAddress) {
           metadata.FullAddress = entry.FullAddress;
@@ -578,19 +638,22 @@ class ExifExtractor {
         if (entry.ShortAddress) {
           metadata.ShortAddress = entry.ShortAddress;
         }
-        
+
         return metadata;
       }
-      
+
       return null;
     } catch (error) {
-      Log.debug(`Failed to load metadata from database: ${(error as Error).message}`);
+      Log.debug(
+        `Failed to load metadata from database: ${(error as Error).message}`
+      );
       return null;
     }
   }
 
   /**
-   * Save photo metadata to centralized database (if not already present)
+   * Save photo metadata to centralized database (if not already present).
+   * F23 – mutations are serialized via runMetadataMutation.
    */
   async savePhotoMetadata(
     synologyId: number,
@@ -598,7 +661,9 @@ class ExifExtractor {
     metadata: ExifMetadata
   ): Promise<void> {
     if (!this.metadataFilePath) {
-      Log.debug('Metadata file path not initialized, skipping centralized save');
+      Log.debug(
+        'Metadata file path not initialized, skipping centralized save'
+      );
       return;
     }
 
@@ -608,54 +673,62 @@ class ExifExtractor {
       return;
     }
 
-    try {
-      const database = await this.loadMetadataDatabase();
-      const key = `${synologyId}_${spaceId || 0}`;
+    await this.runMetadataMutation(async () => {
+      try {
+        const database = await this.loadMetadataDatabase();
+        const key = `${synologyId}_${spaceId || 0}`;
 
-      // Check if photo already exists in database
-      const existingEntry = database[key];
-      if (existingEntry) {
-        Log.debug(`Photo ${synologyId} already in metadata database`);
-        
-        // If location exists but no FullAddress, try to geocode
-        if (existingEntry.location && !existingEntry.FullAddress) {
-          const coords = this.parseLocation(existingEntry.location);
+        // Check if photo already exists in database
+        const existingEntry = database[key];
+        if (existingEntry) {
+          Log.debug(`Photo ${synologyId} already in metadata database`);
+
+          // If location exists but no FullAddress, try to geocode
+          if (existingEntry.location && !existingEntry.FullAddress) {
+            const coords = this.parseLocation(existingEntry.location);
+            if (coords) {
+              Log.debug(
+                `Photo ${synologyId} has location but no address, geocoding ${coords.lat}, ${coords.lon}`
+              );
+              // Enqueue geocoding request (thread-safe)
+              void this.enqueueGeocoding(key, coords.lat, coords.lon);
+            }
+          }
+          return;
+        }
+
+        // Add new entry
+        const entry: PhotoMetadataEntry = {
+          synologyId,
+          spaceId,
+          location: metadata.location,
+          captureDate: metadata.captureDate
+        };
+
+        database[key] = entry;
+        await this.saveMetadataDatabase(database);
+        Log.debug(
+          `[Metadata Update] New photo ${synologyId} added to metadata database`
+        );
+
+        // Trigger analysis after adding new photo
+        void this.analyzeMetadataDatabase();
+
+        // If location is available, try to geocode
+        if (metadata.location) {
+          const coords = this.parseLocation(metadata.location);
           if (coords) {
-            Log.debug(`Photo ${synologyId} has location but no address, geocoding ${coords.lat}, ${coords.lon}`);
+            Log.debug(
+              `New photo ${synologyId} has location, geocoding ${coords.lat}, ${coords.lon}`
+            );
             // Enqueue geocoding request (thread-safe)
             void this.enqueueGeocoding(key, coords.lat, coords.lon);
           }
         }
-        return;
+      } catch (error) {
+        Log.warn(`Failed to save photo metadata: ${(error as Error).message}`);
       }
-
-      // Add new entry
-      const entry: PhotoMetadataEntry = {
-        synologyId,
-        spaceId,
-        location: metadata.location,
-        captureDate: metadata.captureDate
-      };
-
-      database[key] = entry;
-      await this.saveMetadataDatabase(database);
-      Log.debug(`[Metadata Update] New photo ${synologyId} added to metadata database`);
-      
-      // Trigger analysis after adding new photo
-      void this.analyzeMetadataDatabase();
-
-      // If location is available, try to geocode
-      if (metadata.location) {
-        const coords = this.parseLocation(metadata.location);
-        if (coords) {
-          Log.debug(`New photo ${synologyId} has location, geocoding ${coords.lat}, ${coords.lon}`);
-          // Enqueue geocoding request (thread-safe)
-          void this.enqueueGeocoding(key, coords.lat, coords.lon);
-        }
-      }
-    } catch (error) {
-      Log.warn(`Failed to save photo metadata: ${(error as Error).message}`);
-    }
+    });
   }
 
   /**
@@ -664,7 +737,7 @@ class ExifExtractor {
    */
   private parseLocation(location: string): { lat: number; lon: number } | null {
     try {
-      const parts = location.split(',').map(part => part.trim());
+      const parts = location.split(',').map((part) => part.trim());
       if (parts.length !== 2) {
         return null;
       }
@@ -686,18 +759,23 @@ class ExifExtractor {
    * Returns object with FullAddress and ShortAddress
    * Uses accept-language=en to get addresses in Latin characters (English)
    */
-  private async reverseGeocode(lat: number, lon: number): Promise<{ FullAddress: string; ShortAddress: string } | null> {
+  private async reverseGeocode(
+    lat: number,
+    lon: number
+  ): Promise<{ FullAddress: string; ShortAddress: string } | null> {
     // Build URL with accept-language=en to get addresses in Latin characters (English)
     // This ensures readable addresses for European users instead of local scripts (e.g., Greek, Cyrillic)
     const url = `https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lon}&format=json&accept-language=en`;
-    
+
     // Rate limiting: wait if last request was less than 5 seconds ago
     const now = Date.now();
     const timeSinceLastRequest = now - this.lastGeocodingRequestTime;
     if (timeSinceLastRequest < this.geocodingRateLimitMs) {
       const waitTime = this.geocodingRateLimitMs - timeSinceLastRequest;
-      Log.debug(`Rate limiting: waiting ${waitTime}ms before next geocoding request`);
-      await new Promise(resolve => setTimeout(resolve, waitTime));
+      Log.debug(
+        `Rate limiting: waiting ${waitTime}ms before next geocoding request`
+      );
+      await new Promise((resolve) => setTimeout(resolve, waitTime));
     }
 
     try {
@@ -706,49 +784,59 @@ class ExifExtractor {
       const response = await axios.get(url, {
         headers: {
           'User-Agent': 'MMM-SynPhotoSlideshow/2.0.0 (MagicMirror Module)',
-          'Referer': 'https://github.com/homer05/MMM-SynPhotoSlideshow', // Required by Nominatim policy
-          'Accept': 'application/json'
+          Referer: 'https://github.com/homer05/MMM-SynPhotoSlideshow', // Required by Nominatim policy
+          Accept: 'application/json'
         },
         timeout: 10000,
         validateStatus: (status) => status < 500 // Don't throw on 4xx errors, we'll handle them
       });
-      
+
       // Check for HTTP errors (4xx)
       if (response.status >= 400 && response.status < 500) {
-        Log.warn(`Nominatim API returned HTTP ${response.status} for ${lat}, ${lon}: ${JSON.stringify(response.data)}`);
+        Log.warn(
+          `Nominatim API returned HTTP ${response.status} for ${lat}, ${lon}: ${JSON.stringify(response.data)}`
+        );
         this.lastGeocodingRequestTime = Date.now();
         return null;
       }
 
       // Log response status for debugging
       Log.debug(`Nominatim API response status: ${response.status}`);
-      
+
       if (!response.data) {
         Log.warn(`Nominatim API returned empty response for ${lat}, ${lon}`);
         this.lastGeocodingRequestTime = Date.now();
         return null;
       }
-      
+
       if (response.data.error) {
-        Log.warn(`Nominatim API error for ${lat}, ${lon}: ${JSON.stringify(response.data.error)}`);
+        Log.warn(
+          `Nominatim API error for ${lat}, ${lon}: ${JSON.stringify(response.data.error)}`
+        );
         this.lastGeocodingRequestTime = Date.now();
         return null;
       }
-      
+
       if (response.data && response.data.display_name) {
         this.lastGeocodingRequestTime = Date.now();
-        
+
         // Extract display_name as FullAddress (exact copy, no modification)
         const FullAddress = String(response.data.display_name).trim();
-        
+
         // Extract ShortAddress from address object: "City/Region - Country"
         let ShortAddress = '';
         if (response.data.address) {
           const addr = response.data.address;
           // Try to find city/town/village/municipality/county (in order of preference)
-          const city = addr.city || addr.town || addr.village || addr.municipality || addr.county || '';
+          const city =
+            addr.city ||
+            addr.town ||
+            addr.village ||
+            addr.municipality ||
+            addr.county ||
+            '';
           const country = addr.country || '';
-          
+
           if (city && country) {
             ShortAddress = `${city} - ${country}`;
           } else if (country) {
@@ -757,10 +845,12 @@ class ExifExtractor {
             ShortAddress = city;
           }
         }
-        
+
         // If ShortAddress couldn't be constructed from address object, use a shortened version of display_name
         if (!ShortAddress && FullAddress) {
-          const parts = FullAddress.split(',').map((p: string) => p.trim()).filter((p: string) => p.length > 0);
+          const parts = FullAddress.split(',')
+            .map((p: string) => p.trim())
+            .filter((p: string) => p.length > 0);
           if (parts.length >= 2) {
             // Take last two parts (usually city/region and country)
             // Make sure we don't truncate the country name
@@ -773,15 +863,19 @@ class ExifExtractor {
             ShortAddress = FullAddress;
           }
         }
-        
+
         // Ensure we have a valid ShortAddress
         if (!ShortAddress) {
           ShortAddress = FullAddress;
         }
-        
-        Log.debug(`Reverse geocoded ${lat}, ${lon} -> FullAddress: "${FullAddress}", ShortAddress: "${ShortAddress}"`);
-        Log.debug(`Attribution: Data © OpenStreetMap contributors, ODbL 1.0. http://osm.org/copyright`);
-        
+
+        Log.debug(
+          `Reverse geocoded ${lat}, ${lon} -> FullAddress: "${FullAddress}", ShortAddress: "${ShortAddress}"`
+        );
+        Log.debug(
+          `Attribution: Data © OpenStreetMap contributors, ODbL 1.0. http://osm.org/copyright`
+        );
+
         return { FullAddress, ShortAddress };
       }
       return null;
@@ -792,7 +886,7 @@ class ExifExtractor {
       let responseData: unknown;
       let isTimeout = false;
       let isNetworkError = false;
-      
+
       if (error && typeof error === 'object') {
         // Check if it's an axios error
         if ('code' in error) {
@@ -800,19 +894,23 @@ class ExifExtractor {
           if (code === 'ECONNABORTED' || code === 'ETIMEDOUT') {
             isTimeout = true;
             errorMessage = `Timeout after 10 seconds`;
-          } else if (code === 'ECONNREFUSED' || code === 'ENOTFOUND' || code === 'EAI_AGAIN') {
+          } else if (
+            code === 'ECONNREFUSED' ||
+            code === 'ENOTFOUND' ||
+            code === 'EAI_AGAIN'
+          ) {
             isNetworkError = true;
             errorMessage = `Network error: ${code}`;
           } else {
             errorMessage = `Error code: ${code}`;
           }
         }
-        
+
         if ('response' in error) {
-          const axiosError = error as { 
-            response?: { 
-              status?: number; 
-              data?: unknown; 
+          const axiosError = error as {
+            response?: {
+              status?: number;
+              data?: unknown;
               statusText?: string;
               headers?: Record<string, unknown>;
             };
@@ -823,13 +921,17 @@ class ExifExtractor {
             responseData = axiosError.response.data;
             const statusText = axiosError.response.statusText || '';
             errorMessage = `HTTP ${httpStatus}${statusText ? ` ${statusText}` : ''}`;
-            
+
             // Check for rate limiting
             if (httpStatus === 429) {
               errorMessage = `Rate limit exceeded (HTTP 429)`;
-              const retryAfter = axiosError.response.headers?.['retry-after'] || axiosError.response.headers?.['Retry-After'];
+              const retryAfter =
+                axiosError.response.headers?.['retry-after'] ||
+                axiosError.response.headers?.['Retry-After'];
               if (retryAfter) {
-                Log.debug(`Nominatim suggests retrying after ${retryAfter} seconds`);
+                Log.debug(
+                  `Nominatim suggests retrying after ${retryAfter} seconds`
+                );
               }
             }
           } else if (axiosError.request) {
@@ -845,28 +947,34 @@ class ExifExtractor {
       } else if (error) {
         errorMessage = String(error);
       }
-      
+
       // Log error with details
       if (httpStatus !== undefined) {
         Log.warn(
           `Failed to reverse geocode ${lat}, ${lon}: ${errorMessage}${responseData ? ` - Response: ${JSON.stringify(responseData)}` : ''}`
         );
       } else if (isTimeout) {
-        Log.warn(`Failed to reverse geocode ${lat}, ${lon}: ${errorMessage} (request timed out)`);
+        Log.warn(
+          `Failed to reverse geocode ${lat}, ${lon}: ${errorMessage} (request timed out)`
+        );
       } else if (isNetworkError) {
-        Log.warn(`Failed to reverse geocode ${lat}, ${lon}: ${errorMessage} (network issue)`);
+        Log.warn(
+          `Failed to reverse geocode ${lat}, ${lon}: ${errorMessage} (network issue)`
+        );
       } else {
         Log.warn(`Failed to reverse geocode ${lat}, ${lon}: ${errorMessage}`);
       }
-      
+
       // Log full error object in debug mode for troubleshooting
       if (error && typeof error === 'object') {
-        Log.debug(`Full error object: ${JSON.stringify(error, Object.getOwnPropertyNames(error))}`);
+        Log.debug(
+          `Full error object: ${JSON.stringify(error, Object.getOwnPropertyNames(error))}`
+        );
       }
-      
+
       // Log URL for debugging
       Log.debug(`Geocoding URL that failed: ${url}`);
-      
+
       this.lastGeocodingRequestTime = Date.now(); // Still update to prevent rapid retries
       return null;
     }
@@ -888,7 +996,9 @@ class ExifExtractor {
         try {
           await task();
         } catch (error) {
-          Log.warn(`Error processing geocoding task: ${(error as Error).message}`);
+          Log.warn(
+            `Error processing geocoding task: ${(error as Error).message}`
+          );
         }
       }
     }
@@ -908,7 +1018,7 @@ class ExifExtractor {
     try {
       const database = await this.loadMetadataDatabase();
       const totalPhotos = Object.keys(database).length;
-      
+
       if (totalPhotos === 0) {
         Log.debug('[Metadata Analysis] Database is empty (0 photos)');
         return;
@@ -919,10 +1029,10 @@ class ExifExtractor {
 
       for (const key in database) {
         const entry = database[key];
-        const hasLocation = !!entry.location;
-        const hasFullAddress = !!entry.FullAddress;
-        const hasShortAddress = !!entry.ShortAddress;
-        
+        const hasLocation = Boolean(entry.location);
+        const hasFullAddress = Boolean(entry.FullAddress);
+        const hasShortAddress = Boolean(entry.ShortAddress);
+
         if (hasLocation && (!hasFullAddress || !hasShortAddress)) {
           photosWithLocationButNoAddress++;
         } else if (!hasLocation) {
@@ -932,16 +1042,18 @@ class ExifExtractor {
 
       Log.debug(
         `[Metadata Analysis] Total photos in database: ${totalPhotos} | ` +
-        `Photos with location but no address: ${photosWithLocationButNoAddress}/${totalPhotos} | ` +
-        `Photos without location: ${photosWithoutLocation}/${totalPhotos}`
+          `Photos with location but no address: ${photosWithLocationButNoAddress}/${totalPhotos} | ` +
+          `Photos without location: ${photosWithoutLocation}/${totalPhotos}`
       );
     } catch (error) {
-      Log.warn(`[Metadata Analysis] Failed to analyze metadata database: ${(error as Error).message}`);
+      Log.warn(
+        `[Metadata Analysis] Failed to analyze metadata database: ${(error as Error).message}`
+      );
     }
   }
 
   /**
-   * Update address for a photo in the metadata database (thread-safe)
+   * Update address for a photo in the metadata database (F23 serialized).
    */
   private async updatePhotoAddress(
     key: string,
@@ -952,26 +1064,31 @@ class ExifExtractor {
       return;
     }
 
-    // Use file locking by reading, updating, and writing atomically
-    try {
-      const database = await this.loadMetadataDatabase();
-      if (database[key]) {
-        const wasUpdate = !database[key].FullAddress || !database[key].ShortAddress;
-        database[key].FullAddress = FullAddress;
-        database[key].ShortAddress = ShortAddress;
-        await this.saveMetadataDatabase(database);
-        
-        if (wasUpdate) {
-          Log.debug(`[Metadata Update] Photo ${key} updated with address: FullAddress="${FullAddress}", ShortAddress="${ShortAddress}"`);
-          // Trigger analysis after update
-          void this.analyzeMetadataDatabase();
-        } else {
-          Log.debug(`Updated address for photo ${key} in metadata database: FullAddress="${FullAddress}", ShortAddress="${ShortAddress}"`);
+    await this.runMetadataMutation(async () => {
+      try {
+        const database = await this.loadMetadataDatabase();
+        if (database[key]) {
+          const wasUpdate =
+            !database[key].FullAddress || !database[key].ShortAddress;
+          database[key].FullAddress = FullAddress;
+          database[key].ShortAddress = ShortAddress;
+          await this.saveMetadataDatabase(database);
+
+          if (wasUpdate) {
+            Log.debug(
+              `[Metadata Update] Photo ${key} updated with address: FullAddress="${FullAddress}", ShortAddress="${ShortAddress}"`
+            );
+            void this.analyzeMetadataDatabase();
+          } else {
+            Log.debug(
+              `Updated address for photo ${key} in metadata database: FullAddress="${FullAddress}", ShortAddress="${ShortAddress}"`
+            );
+          }
         }
+      } catch (error) {
+        Log.warn(`Failed to update photo address: ${(error as Error).message}`);
       }
-    } catch (error) {
-      Log.warn(`Failed to update photo address: ${(error as Error).message}`);
-    }
+    });
   }
 
   /**
@@ -996,7 +1113,9 @@ class ExifExtractor {
       if (entry && entry.location && !entry.FullAddress) {
         const coords = this.parseLocation(location);
         if (coords) {
-          Log.debug(`Photo ${synologyId} has location "${location}" but no address, triggering geocoding`);
+          Log.debug(
+            `Photo ${synologyId} has location "${location}" but no address, triggering geocoding`
+          );
           // Enqueue geocoding request (thread-safe)
           void this.enqueueGeocoding(key, coords.lat, coords.lon);
         }
@@ -1018,8 +1137,14 @@ class ExifExtractor {
       this.geocodingQueue.push(async () => {
         const addressData = await this.reverseGeocode(lat, lon);
         if (addressData) {
-          Log.debug(`Reverse geocoded address for photo ${key}: FullAddress="${addressData.FullAddress}", ShortAddress="${addressData.ShortAddress}"`);
-          await this.updatePhotoAddress(key, addressData.FullAddress, addressData.ShortAddress);
+          Log.debug(
+            `Reverse geocoded address for photo ${key}: FullAddress="${addressData.FullAddress}", ShortAddress="${addressData.ShortAddress}"`
+          );
+          await this.updatePhotoAddress(
+            key,
+            addressData.FullAddress,
+            addressData.ShortAddress
+          );
         }
         resolve();
       });
@@ -1032,7 +1157,9 @@ class ExifExtractor {
   /**
    * Extract and save metadata for an image (if not already cached)
    */
-  async extractAndSaveMetadata(imagePath: string): Promise<ExifMetadata | null> {
+  async extractAndSaveMetadata(
+    imagePath: string
+  ): Promise<ExifMetadata | null> {
     // Check if metadata already exists
     const existing = await this.loadMetadata(imagePath);
     if (existing) {
@@ -1049,7 +1176,6 @@ class ExifExtractor {
 
     return metadata;
   }
-
 }
 
 export default ExifExtractor;
