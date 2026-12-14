@@ -1,12 +1,15 @@
 /**
- * Persistent playback state + append-only ACK journal (IR07).
+ * Persistent playback state + append-only ACK journal (IR07 / IR12 / IR19).
  *
- * Guarantees (documented / tested):
- * - Snapshots are written atomically (tmp + fsync + rename).
- * - Journal appends are fsynced before the next image is treated as displayed.
- * - Double / late ACKs are ignored by token.
- * - On crash between display and journal fsync the photo may be shown again
- *   once after recovery (at-least-once, prefer repeat over silent loss).
+ * Guarantees:
+ * - Journal appends are fsynced before an ACK is considered durable.
+ * - Full state snapshots are periodic (and on cycle / compact), not every ACK.
+ * - Replay applies only journal entries for the snapshot's cycleId with
+ *   seq > journalWatermark (cross-cycle ACKs never resurrect displayed).
+ * - Double / late ACKs are ignored by token at the engine; journal replay is
+ *   idempotent via watermark + displayed set.
+ * - On crash between display and journal fsync the photo may show again once
+ *   (at-least-once; prefer repeat over silent loss).
  */
 
 import * as fs from 'node:fs';
@@ -34,9 +37,39 @@ export interface JournalEntry {
   token?: string;
   key?: PhotoKey;
   cycleId?: number;
+  /** Generation / source fingerprint binding (optional) */
+  sourceFingerprint?: string;
 }
 
-const MAX_JOURNAL_BYTES = 2 * 1024 * 1024; // 2 MiB soft limit before compaction
+export interface PlaybackStateStoreOptions {
+  /** Write a full atomic snapshot every N ACKs (default 25). 1 = every ACK. */
+  snapshotEveryAcks?: number;
+  /** Soft journal size before compaction (bytes) */
+  maxJournalBytes?: number;
+  /** When false, skip `.bak` copies on periodic snapshots (IR19) */
+  keepStateBackup?: boolean;
+}
+
+const DEFAULT_SNAPSHOT_EVERY = 25;
+const DEFAULT_MAX_JOURNAL_BYTES = 2 * 1024 * 1024;
+const MIGRATION_MARKER = 'legacy-tracker-migration.done';
+
+const isValidJournalEntry = (value: unknown): value is JournalEntry => {
+  if (!value || typeof value !== 'object') return false;
+  const entry = value as JournalEntry;
+  if (typeof entry.seq !== 'number' || !Number.isFinite(entry.seq))
+    return false;
+  if (typeof entry.at !== 'number') return false;
+  if (
+    entry.kind !== 'ack' &&
+    entry.kind !== 'fail' &&
+    entry.kind !== 'cycle' &&
+    entry.kind !== 'compact'
+  ) {
+    return false;
+  }
+  return true;
+};
 
 export default class PlaybackStateStore {
   private readonly paths: DataPaths;
@@ -45,8 +78,26 @@ export default class PlaybackStateStore {
 
   private seq = 0;
 
-  constructor(moduleRoot?: string, dataDirOverride?: string) {
+  private acksSinceSnapshot = 0;
+
+  private readonly snapshotEveryAcks: number;
+
+  private readonly maxJournalBytes: number;
+
+  private readonly keepStateBackup: boolean;
+
+  constructor(
+    moduleRoot?: string,
+    dataDirOverride?: string,
+    options: PlaybackStateStoreOptions = {}
+  ) {
     this.paths = resolveDataPaths(moduleRoot, dataDirOverride);
+    this.snapshotEveryAcks = Math.max(
+      1,
+      options.snapshotEveryAcks ?? DEFAULT_SNAPSHOT_EVERY
+    );
+    this.maxJournalBytes = options.maxJournalBytes ?? DEFAULT_MAX_JOURNAL_BYTES;
+    this.keepStateBackup = options.keepStateBackup !== false;
   }
 
   get statePath(): string {
@@ -59,6 +110,10 @@ export default class PlaybackStateStore {
 
   get dataPaths(): DataPaths {
     return this.paths;
+  }
+
+  get migrationMarkerPath(): string {
+    return path.join(this.paths.dataDir, MIGRATION_MARKER);
   }
 
   /** Serialize all mutations so journal and snapshot never interleave */
@@ -83,44 +138,53 @@ export default class PlaybackStateStore {
     }
     const journal = await this.readJournal();
     if (journal.length > 0) {
-      this.seq = journal[journal.length - 1].seq;
+      this.seq = Math.max(
+        this.seq,
+        journal[journal.length - 1].seq,
+        state.journalWatermark ?? 0
+      );
       return this.replayJournal(state, journal);
     }
+    this.seq = Math.max(this.seq, state.journalWatermark ?? 0);
     return state;
   }
 
   async save(state: PlaybackState): Promise<void> {
     return this.enqueue(async () => {
       ensureDataDir(this.paths);
-      await writeJsonAtomic(this.paths.playbackStateFile, state);
+      await writeJsonAtomic(this.paths.playbackStateFile, state, {
+        keepBackup: this.keepStateBackup
+      });
+      this.acksSinceSnapshot = 0;
     });
   }
 
   async appendJournal(
     entry: Omit<JournalEntry, 'seq' | 'at'>
   ): Promise<JournalEntry> {
-    return this.enqueue(async () => {
-      ensureDataDir(this.paths);
-      this.seq += 1;
-      const full: JournalEntry = { ...entry, seq: this.seq, at: Date.now() };
-      const line = `${JSON.stringify(full)}\n`;
-      const handle = await fs.promises.open(
-        this.paths.playbackJournalFile,
-        'a'
-      );
-      try {
-        await handle.writeFile(line, 'utf8');
-        await handle.sync();
-      } finally {
-        await handle.close();
-      }
-      return full;
-    });
+    return this.enqueue(async () => this.appendJournalUnlocked(entry));
+  }
+
+  private async appendJournalUnlocked(
+    entry: Omit<JournalEntry, 'seq' | 'at'>
+  ): Promise<JournalEntry> {
+    ensureDataDir(this.paths);
+    this.seq += 1;
+    const full: JournalEntry = { ...entry, seq: this.seq, at: Date.now() };
+    const line = `${JSON.stringify(full)}\n`;
+    const handle = await fs.promises.open(this.paths.playbackJournalFile, 'a');
+    try {
+      await handle.writeFile(line, 'utf8');
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    return full;
   }
 
   /**
-   * Persist ACK then update snapshot. Order: journal fsync → state snapshot.
-   * The next display must await this promise (IR07).
+   * Persist ACK: journal fsync first; full snapshot only periodically (IR19).
+   * State.journalWatermark is advanced only when a snapshot is written.
    */
   async commitAck(
     state: PlaybackState,
@@ -128,29 +192,80 @@ export default class PlaybackStateStore {
     key: PhotoKey
   ): Promise<PlaybackState> {
     return this.enqueue(async () => {
-      // Inline journal write (already on the write chain)
-      this.seq += 1;
-      const full: JournalEntry = {
-        seq: this.seq,
-        at: Date.now(),
+      const journalEntry = await this.appendJournalUnlocked({
         kind: 'ack',
         token,
         key,
-        cycleId: state.cycleId
-      };
-      ensureDataDir(this.paths);
-      const handle = await fs.promises.open(
-        this.paths.playbackJournalFile,
-        'a'
-      );
-      try {
-        await handle.writeFile(`${JSON.stringify(full)}\n`, 'utf8');
-        await handle.sync();
-      } finally {
-        await handle.close();
+        cycleId: state.cycleId,
+        sourceFingerprint: state.sourceFingerprint
+      });
+
+      this.acksSinceSnapshot += 1;
+      const stateMissing = !fs.existsSync(this.paths.playbackStateFile);
+      const shouldSnapshot =
+        stateMissing ||
+        this.acksSinceSnapshot >= this.snapshotEveryAcks ||
+        state.pending.length === 0;
+
+      if (!shouldSnapshot) {
+        return state;
       }
-      await writeJsonAtomic(this.paths.playbackStateFile, state);
-      await this.maybeCompact(state);
+
+      const snapshotted: PlaybackState = {
+        ...state,
+        journalWatermark: journalEntry.seq,
+        inFlight: undefined
+      };
+      await writeJsonAtomic(this.paths.playbackStateFile, snapshotted, {
+        keepBackup: this.keepStateBackup
+      });
+      this.acksSinceSnapshot = 0;
+      await this.maybeCompact(snapshotted);
+      return snapshotted;
+    });
+  }
+
+  /**
+   * Crash-safe cycle transition: journal `cycle` marker → atomic snapshot with
+   * watermark advanced so prior-cycle ACKs are never replayed (IR12).
+   */
+  async commitCycleTransition(state: PlaybackState): Promise<PlaybackState> {
+    return this.enqueue(async () => {
+      const journalEntry = await this.appendJournalUnlocked({
+        kind: 'cycle',
+        cycleId: state.cycleId,
+        sourceFingerprint: state.sourceFingerprint
+      });
+      const snapshotted: PlaybackState = {
+        ...state,
+        journalWatermark: journalEntry.seq,
+        inFlight: undefined,
+        displayed: [...state.displayed],
+        pending: [...state.pending]
+      };
+      // Keep a backup on cycle boundaries (rare, high value)
+      await writeJsonAtomic(this.paths.playbackStateFile, snapshotted, {
+        keepBackup: true
+      });
+      this.acksSinceSnapshot = 0;
+      await this.maybeCompact(snapshotted, true);
+      return snapshotted;
+    });
+  }
+
+  async commitFail(
+    state: PlaybackState,
+    token: string,
+    key: PhotoKey
+  ): Promise<PlaybackState> {
+    return this.enqueue(async () => {
+      await this.appendJournalUnlocked({
+        kind: 'fail',
+        token,
+        key,
+        cycleId: state.cycleId,
+        sourceFingerprint: state.sourceFingerprint
+      });
       return state;
     });
   }
@@ -165,7 +280,12 @@ export default class PlaybackStateStore {
       for (const line of raw.split(/\r?\n/u)) {
         if (!line.trim()) continue;
         try {
-          entries.push(JSON.parse(line) as JournalEntry);
+          const parsed: unknown = JSON.parse(line);
+          if (isValidJournalEntry(parsed)) {
+            entries.push(parsed);
+          } else {
+            Log.warn(`Skipping invalid journal line`);
+          }
         } catch {
           Log.warn(`Skipping corrupt journal line`);
         }
@@ -177,10 +297,14 @@ export default class PlaybackStateStore {
     }
   }
 
+  /**
+   * Apply only ack entries for this cycle with seq > watermark (IR12).
+   */
   private replayJournal(
     state: PlaybackState,
     journal: JournalEntry[]
   ): PlaybackState {
+    const watermark = state.journalWatermark ?? 0;
     const next: PlaybackState = {
       ...state,
       pending: [...state.pending],
@@ -190,31 +314,63 @@ export default class PlaybackStateStore {
       history: [...state.history]
     };
     const displayed = new Set(next.displayed);
+    let maxApplied = watermark;
+
     for (const entry of journal) {
-      if (entry.kind !== 'ack' || !entry.key) continue;
-      if (displayed.has(entry.key)) continue;
+      if (entry.seq <= watermark) continue;
+
+      if (entry.kind === 'cycle') {
+        // A cycle marker with a higher cycleId than the snapshot means the
+        // snapshot is stale relative to the journal; trust the snapshot's
+        // cycleId (written after the marker) and skip older markers.
+        maxApplied = Math.max(maxApplied, entry.seq);
+        continue;
+      }
+
+      if (entry.kind !== 'ack' || !entry.key) {
+        maxApplied = Math.max(maxApplied, entry.seq);
+        continue;
+      }
+
+      // Cross-cycle ACKs must never mark displayed in the new cycle
+      if (entry.cycleId !== undefined && entry.cycleId !== state.cycleId) {
+        maxApplied = Math.max(maxApplied, entry.seq);
+        continue;
+      }
+
+      if (displayed.has(entry.key)) {
+        maxApplied = Math.max(maxApplied, entry.seq);
+        continue;
+      }
+
       displayed.add(entry.key);
       next.displayed.push(entry.key);
       next.pending = next.pending.filter((k) => k !== entry.key);
       next.lastDisplayed = entry.key;
+      maxApplied = Math.max(maxApplied, entry.seq);
     }
+
+    next.journalWatermark = maxApplied;
     return next;
   }
 
-  private async maybeCompact(state: PlaybackState): Promise<void> {
+  private async maybeCompact(
+    state: PlaybackState,
+    force = false
+  ): Promise<void> {
     try {
       const stat = await fs.promises.stat(this.paths.playbackJournalFile);
-      if (stat.size < MAX_JOURNAL_BYTES) return;
+      if (!force && stat.size < this.maxJournalBytes) return;
     } catch {
-      return;
+      if (!force) return;
     }
-    // Compact: snapshot already has full state; truncate journal with a marker
     this.seq += 1;
     const marker: JournalEntry = {
       seq: this.seq,
       at: Date.now(),
       kind: 'compact',
-      cycleId: state.cycleId
+      cycleId: state.cycleId,
+      sourceFingerprint: state.sourceFingerprint
     };
     const tmp = `${this.paths.playbackJournalFile}.tmp`;
     await fs.promises.writeFile(tmp, `${JSON.stringify(marker)}\n`, 'utf8');
@@ -225,15 +381,44 @@ export default class PlaybackStateStore {
       await handle.close();
     }
     await fs.promises.rename(tmp, this.paths.playbackJournalFile);
+    const compacted: PlaybackState = {
+      ...state,
+      journalWatermark: marker.seq
+    };
+    await writeJsonAtomic(this.paths.playbackStateFile, compacted, {
+      keepBackup: this.keepStateBackup
+    });
     Log.info('Playback journal compacted');
   }
 
-  /** Backup legacy tracker files in place (never delete) */
+  hasMigrationMarker(): boolean {
+    return fs.existsSync(this.migrationMarkerPath);
+  }
+
+  writeMigrationMarker(): void {
+    ensureDataDir(this.paths);
+    fs.writeFileSync(
+      this.migrationMarkerPath,
+      `${JSON.stringify({ at: Date.now(), version: 1 })}\n`,
+      'utf8'
+    );
+  }
+
+  /**
+   * Backup legacy trackers once (IR25). Idempotent via migration marker.
+   * Never deletes originals.
+   */
   backupLegacyTrackers(): string[] {
+    if (this.hasMigrationMarker()) {
+      return [];
+    }
     const backed: string[] = [];
     for (const tracker of this.paths.legacyTrackers) {
       if (!fs.existsSync(tracker)) continue;
-      const dest = `${tracker}.bak-gate2-${Date.now()}`;
+      const dest = `${tracker}.bak-gate2`;
+      if (fs.existsSync(dest)) {
+        continue;
+      }
       try {
         fs.copyFileSync(tracker, dest);
         backed.push(dest);
@@ -244,6 +429,7 @@ export default class PlaybackStateStore {
         );
       }
     }
+    this.writeMigrationMarker();
     return backed;
   }
 

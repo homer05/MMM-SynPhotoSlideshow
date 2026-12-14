@@ -288,7 +288,8 @@ export default class SlideshowController {
       Log.debug(`Ignoring stale/duplicate ACK token=${ack.token}`);
       return;
     }
-    const key = ack.key || state.lastDisplayed;
+    // IR24: journal uses engine-authoritative key, never an unchecked frontend key
+    const key = state.lastDisplayed;
     if (key) {
       await this.playbackStore.commitAck(state, ack.token, key);
     } else {
@@ -300,7 +301,9 @@ export default class SlideshowController {
     if (this.playbackEngine.isCycleComplete()) {
       Log.info('Playback cycle complete – starting next cycle');
       this.playbackEngine.startNextCycle();
-      await this.playbackStore.save(this.playbackEngine.getState());
+      await this.playbackStore.commitCycleTransition(
+        this.playbackEngine.getState()
+      );
     }
 
     const speed = this.config?.slideshowSpeed || 10000;
@@ -631,7 +634,9 @@ export default class SlideshowController {
 
     if (this.playbackEngine.isCycleComplete()) {
       this.playbackEngine.startNextCycle();
-      await this.playbackStore.save(this.playbackEngine.getState());
+      await this.playbackStore.commitCycleTransition(
+        this.playbackEngine.getState()
+      );
     }
 
     const token = randomUUID();

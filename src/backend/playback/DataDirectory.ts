@@ -65,13 +65,21 @@ export const ensureDataDir = (paths: DataPaths): void => {
   Log.debug(`Data directory ready: ${paths.dataDir}`);
 };
 
+export interface WriteJsonAtomicOptions {
+  /** When false, skip copying the previous file to `.bak` (IR19 – reduce SD wear) */
+  keepBackup?: boolean;
+}
+
 /**
- * Atomic JSON write: write tmp → fsync → rename. Keeps a .bak of the previous file.
+ * Atomic JSON write: write tmp → fsync → rename.
+ * Optional `.bak` of the previous file (default true for safety on rare snapshots).
  */
 export const writeJsonAtomic = async (
   filePath: string,
-  value: unknown
+  value: unknown,
+  options: WriteJsonAtomicOptions = {}
 ): Promise<void> => {
+  const keepBackup = options.keepBackup !== false;
   const dir = path.dirname(filePath);
   await fs.promises.mkdir(dir, { recursive: true });
   const tmp = `${filePath}.tmp`;
@@ -84,12 +92,14 @@ export const writeJsonAtomic = async (
   } finally {
     await handle.close();
   }
-  try {
-    if (fs.existsSync(filePath)) {
-      await fs.promises.copyFile(filePath, bak);
+  if (keepBackup) {
+    try {
+      if (fs.existsSync(filePath)) {
+        await fs.promises.copyFile(filePath, bak);
+      }
+    } catch {
+      // Best-effort backup
     }
-  } catch {
-    // Best-effort backup
   }
   await fs.promises.rename(tmp, filePath);
 };

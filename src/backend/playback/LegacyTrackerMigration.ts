@@ -1,9 +1,10 @@
 /**
- * Legacy filesShownTracker.txt migration (IR06).
+ * Legacy filesShownTracker.txt migration (IR06 / IR25).
  *
- * Default: back up trackers, do NOT import displayed state, start a fresh cycle.
+ * Default: back up trackers once (marker), do NOT import displayed state.
  * Optional import only when PLAYBACK_IMPORT_LEGACY_TRACKER=true and every line
- * maps uniquely to a catalog PhotoKey.
+ * maps uniquely to a catalog PhotoKey. Never deletes originals. Never merges
+ * ambiguous IDs.
  */
 
 import * as fs from 'node:fs';
@@ -15,7 +16,7 @@ export interface MigrationResult {
   backedUp: string[];
   importedKeys: PhotoKey[];
   skippedLines: number;
-  mode: 'fresh-cycle' | 'imported';
+  mode: 'fresh-cycle' | 'imported' | 'already-migrated';
 }
 
 const parseLine = (line: string): { id?: number; path: string } | null => {
@@ -37,14 +38,23 @@ export const migrateLegacyTrackers = (
   catalog: CatalogSnapshot,
   options: { importLegacy?: boolean } = {}
 ): MigrationResult => {
+  const already = store.hasMigrationMarker();
   const backedUp = store.backupLegacyTrackers();
   const importLegacy = options.importLegacy === true;
 
   if (!importLegacy) {
     Log.info(
-      '[MIGRATION] Legacy trackers backed up; starting a fresh playback cycle (no displayed import)'
+      already
+        ? '[MIGRATION] Marker present; skipping legacy backup (IR25)'
+        : '[MIGRATION] Legacy trackers backed up; starting a fresh playback cycle (no displayed import)'
     );
-    return { backedUp, importedKeys: [], skippedLines: 0, mode: 'fresh-cycle' };
+    return {
+      backedUp,
+      importedKeys: [],
+      skippedLines: 0,
+      mode:
+        already && backedUp.length === 0 ? 'already-migrated' : 'fresh-cycle'
+    };
   }
 
   const byId = new Map<number, PhotoKey>();

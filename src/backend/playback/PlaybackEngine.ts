@@ -67,8 +67,29 @@ export const computeCounters = (
     playbackCoverage: relevant === 0 ? 1 : successfullyDisplayed / relevant,
     processingProgress:
       relevant === 0 ? 1 : (successfullyDisplayed + quarantined) / relevant,
-    unexpectedRepeats: 0,
+    unexpectedRepeats: state.unexpectedRepeats ?? 0,
     cycleId: state.cycleId
+  };
+};
+
+/**
+ * IR13 – Drop persisted inFlight; re-queue the key if it was not ACKed.
+ * New displays always mint a fresh token after restore.
+ */
+export const recoverInFlight = (state: PlaybackState): PlaybackState => {
+  const inflight = state.inFlight;
+  if (!inflight) {
+    return { ...state, inFlight: undefined };
+  }
+  const displayed = new Set(state.displayed);
+  let pending = [...state.pending];
+  if (!displayed.has(inflight.key) && !pending.includes(inflight.key)) {
+    pending = [inflight.key, ...pending];
+  }
+  return {
+    ...state,
+    pending,
+    inFlight: undefined
   };
 };
 
@@ -131,10 +152,13 @@ export default class PlaybackEngine {
     return this.state;
   }
 
-  /** Restore after process restart */
+  /** Restore after process restart (IR13: invalidate stale in-flight tokens) */
   restore(snapshot: CatalogSnapshot, state: PlaybackState): PlaybackState {
     this.catalog = new Map(snapshot.entries.map((e) => [e.key, e]));
-    this.state = this.reconcile(snapshot, state);
+    const recovered = recoverInFlight(state);
+    this.state = this.reconcile(snapshot, recovered);
+    // reconcile may keep inFlight if still in catalog – strip again
+    this.state = recoverInFlight(this.state);
     return this.state;
   }
 
@@ -312,18 +336,32 @@ export default class PlaybackEngine {
    * quarantined another chance.
    */
   startNextCycle(): PlaybackState {
+    const previousLast =
+      this.state.history[this.state.history.length - 1] ??
+      this.state.lastDisplayed;
     const pending = shuffleKeys([...this.catalog.keys()], this.rng);
+    // IR27 – avoid last-of-cycle === first-of-next when ≥2 photos
+    if (previousLast && pending.length >= 2 && pending[0] === previousLast) {
+      const swapWith = 1 + Math.floor(this.rng() * (pending.length - 1));
+      [pending[0], pending[swapWith]] = [pending[swapWith], pending[0]];
+    }
     this.state = {
       schemaVersion: PLAYBACK_STATE_SCHEMA,
       fingerprint: this.state.fingerprint,
+      sourceFingerprint: this.state.sourceFingerprint,
       cycleId: this.state.cycleId + 1,
+      journalWatermark: this.state.journalWatermark,
       pending,
       displayed: [],
       retries: {},
       quarantined: {},
       history: [],
       lastDisplayed: undefined,
-      inFlight: undefined
+      inFlight: undefined,
+      unexpectedRepeats: 0,
+      manualReshows: 0,
+      failedDisplays: 0,
+      completedCycles: (this.state.completedCycles ?? 0) + 1
     };
     return this.state;
   }

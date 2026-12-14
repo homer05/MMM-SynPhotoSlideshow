@@ -84,8 +84,19 @@ export interface QuarantineEntry {
 
 export interface PlaybackState {
   schemaVersion: 1;
+  /** Catalog content fingerprint (photo set) */
   fingerprint: string;
+  /**
+   * Source/config fingerprint (NAS + filters + module instance).
+   * Distinct from catalog content fingerprint (IR15 / IR31).
+   */
+  sourceFingerprint?: string;
   cycleId: number;
+  /**
+   * Highest journal seq already folded into this snapshot (IR12 / IR19).
+   * Replay applies only entries with seq > journalWatermark for this cycleId.
+   */
+  journalWatermark?: number;
   pending: PhotoKey[];
   displayed: PhotoKey[];
   retries: Record<PhotoKey, number>;
@@ -98,6 +109,14 @@ export interface PlaybackState {
     token: string;
     startedAt: number;
   };
+  /** Measured unexpected auto-display repeats in the current cycle (IR18) */
+  unexpectedRepeats?: number;
+  /** Manual PREVIOUS / re-show count (IR18) – not unexpected */
+  manualReshows?: number;
+  /** Failed display attempts in current cycle (IR18) */
+  failedDisplays?: number;
+  /** Completed full cycles since install (IR18) */
+  completedCycles?: number;
 }
 
 export interface PlaybackCounters {
