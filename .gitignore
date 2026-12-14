@@ -9,6 +9,7 @@ output/
 !*.config.js
 !*.config.mjs
 !__mocks__/**/*.js
+!scripts/**/*.js
 .eslintcache
 
 # Ignore rollup output
@@ -19,3 +20,15 @@ SynPhotoSlideshow.css
 
 output/*
 junit.xml
+
+# Persistent module data (never commit private photo metadata or debug logs)
+photo_metadata.json
+photo_metadata.json.backup
+photo_metadata.json.tmp
+image_display_debug.log
+data/
+playback-state.json
+playback-state.json.bak
+playback-journal.log
+catalog.json
+catalog.json.bak

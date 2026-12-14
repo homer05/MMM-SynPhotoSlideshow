@@ -1,0 +1,17 @@
+---
+description: Multi-agent file ownership map; use when coordinating or delegating to agents A-E
+alwaysApply: false
+---
+
+# Agent file ownership
+
+Agents must not edit files owned by another agent without coordination by the Lead Architect. Shared interfaces (`src/types.ts`, planned `src/backend/playback/types.ts`) are changed by the Lead only. Parallel work uses separate git worktrees/branches; the Lead integrates.
+
+| Agent | Owns |
+|---|---|
+| Lead | `src/types.ts`, shared interfaces, `src/test-utils/**`, `scripts/**`, `jest.config.js`, `package.json`, docs, `.cursor/**` |
+| A – Catalog | `SynologyPhotosClient.ts`, `SynologyManager.ts`, `src/backend/catalog/**`, `src/regression/catalog/**` |
+| B – Playback | `ImageListManager.ts`, `SlideshowController.ts`, `TimerManager.ts`, `src/backend/playback/**`, `src/regression/playback/**` |
+| C – Frontend/Diagnostics | `ModuleController.ts`, `node_helper.ts`, `MMM-SynPhotoSlideshow.ts`, `ImageDisplayLogger.ts`, diagnostics, `src/regression/frontend/**` |
+| D – Performance/Security | `ImageCache.ts`, `ImageProcessor.ts`, `MemoryMonitor.ts`, `ExifExtractor.ts`, `ConfigLoader.ts`, `Logger.ts` |
+| E – QA | read-only review; may add tests under `src/regression/qa/**` |

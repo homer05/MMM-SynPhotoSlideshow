@@ -1,0 +1,24 @@
+---
+description: Non-negotiable safety, privacy and gate rules for MMM-SynPhotoSlideshow
+alwaysApply: true
+---
+
+# Project safety and gate discipline
+
+- Never connect to a real Synology NAS or the production MagicMirror host (`mm2`). Use `FakeSynologyNas` and synthetic data only.
+- Never put credentials, session ids (`_sid`), share tokens, real photos, real filenames, GPS coordinates or addresses into code, tests, fixtures, logs, docs or commits.
+- Never `git push`, publish, or deploy. Never modify `/home/pi/MagicMirror/**`.
+- Work happens in gates (see `docs/IMPLEMENTATION_PLAN.md`). Do not start the next gate without explicit operator approval. Gate 0/1 = analysis + tests + docs only, no functional application changes.
+- Keep the existing architecture, layout, image cache keys (`thumbnail_<id>_<space>`, `original_<id>_<space>`), `photo_metadata.json` format and build setup unless a documented finding requires a change.
+- Do not silently change the meaning of existing configuration parameters; add new ones and document migration in `.env.example` and README.
+- Commit with `--no-verify` only for unmodified baseline snapshots; otherwise let lint-staged run.
+
+## Toolchain
+
+Node is not on PATH on the dev PC. Prefix shell commands with:
+
+```powershell
+$env:Path = "$env:LOCALAPPDATA\node22-portable\node-v22.24.0-win-x64;$env:Path"
+```
+
+`npm ci` currently fails (lockfile out of sync, see `docs/BASELINE_RECONCILIATION.md`); use `npm install --no-save` until the lockfile is synced with approval.

@@ -1,0 +1,21 @@
+---
+description: Runtime path facts of the rollup bundle; read before touching any file system path
+globs: src/backend/**/*.ts,src/node_helper.ts,rollup.config.mjs
+alwaysApply: false
+---
+
+# Runtime paths (verified at Gate 0)
+
+Rollup bundles `src/node_helper.ts` and all `src/backend/*.ts` into ONE file `./node_helper.js` in the module root.
+
+- Runtime `__dirname` = module root, e.g. `/home/pi/MagicMirror/modules/MMM-SynPhotoSlideshow`
+- `path.join(__dirname, '..', '..')` = `/home/pi/MagicMirror` (NOT the module root)
+- In Jest `__dirname` = `src/backend` – tests passing there prove nothing about the bundle.
+
+Current inconsistent usage (finding F09): `.env` uses `__dirname` (correct), while the tracker, `.image-cache`, `photo_metadata.json` and `image_display_debug.log` default to `__dirname/../..`. `Logger.ts` requires `../../../js/logger.js` (F21).
+
+Rules:
+
+- New persistent state goes through one data-directory resolver (planned `DataDirectory.ts`, config `DATA_DIR`), never ad-hoc `__dirname` math.
+- Do NOT move existing default cache / metadata locations without a migration: production holds a ~22 GB cache that must stay reusable.
+- Every path change needs a bundle test (build with rollup, inspect `node_helper.js`), not only a source-level unit test.

@@ -72,6 +72,9 @@
   "scripts": {
     "test": "npm run test:unit && npm run test:prettier && npm run lint:js",
     "test:unit": "jest",
+    "test:regression": "jest src/regression",
+    "test:report": "node scripts/test-report.mjs",
+    "test:report:fixed": "node scripts/test-report.mjs --expect-fixed",
     "test:prettier": "prettier --check **/*.{js,ts,css,json,md,yml}",
     "test:coverage": "jest --ci --coverage --coverageDirectory=output/coverage/jest",
     "lint": "npm run lint:js && npm run lint:prettier",

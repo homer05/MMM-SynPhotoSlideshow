@@ -107,7 +107,7 @@ export default defineConfig([
     }
   },
   {
-    'files': ['**/*.test.js', '**/*.test.ts'],
+    'files': ['**/*.test.js', '**/*.test.ts', 'src/test-utils/**', 'src/regression/**'],
     'languageOptions': {
       parser: tseslint.parser,
       'globals': {

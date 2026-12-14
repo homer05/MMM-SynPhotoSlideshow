@@ -1,0 +1,24 @@
+---
+description: Target architecture invariants for catalog, playback state and display ACK
+globs: src/backend/**/*.ts,src/node_helper.ts,src/frontend/ModuleController.ts,src/types.ts
+alwaysApply: false
+---
+
+# Reliable playback invariants (see docs/ARCHITECTURE.md)
+
+- Catalog and playback are separate. API paging never drives playback progress.
+- Paging is per source (person/concept/geocoding album). Offset advances by the number of RAW records returned (videos included), never by filtered/deduplicated counts or the configured batch size. End of paging = an empty page.
+- Photo identity is `PhotoKey = <sourceNamespace>:<spaceId>:<synologyId>`. Never use the filename as identity.
+- API failures are typed (`auth`, `session`, `param`, `transient`) and never collapse to `[]`. A failed or partial scan keeps the last valid catalog and the playback state.
+- A photo counts as displayed only after a display ACK carrying the matching playback token (sent by the frontend after `onload` + DOM insertion). Failures/timeouts go to retry/quarantine, never to "displayed".
+- Cycle reset only when every catalog key is displayed or quarantined. Never reset because a page/batch is empty or an error occurred.
+- Persist state atomically (tmp + fsync + rename); no per-image full-file rewrites or synchronous re-reads.
+- URLs with `_sid`/passphrase are built at download time only; never persisted, logged, or sent to the frontend.
+- Shuffle uses an injectable RNG so tests are reproducible.
+
+```typescript
+// BAD: error looks like "end of catalog"
+catch { return []; }
+// GOOD
+catch (error) { return { kind: 'error', reason: classify(error) }; }
+```

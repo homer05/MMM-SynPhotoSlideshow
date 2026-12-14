@@ -1,0 +1,352 @@
+{
+  "description": "Known failing legacy tests at Gate 0 baseline (commit 068543d, Node 22.24.0). scripts/test-report.mjs treats these as known; any other failure is unexpected.",
+  "generatedFrom": "output/gate0/jest-baseline.json",
+  "baselineCommit": "068543d",
+  "preExistingAtCommit": "aebe039 had 46 of these 49 failures (all except ImageListManager.test.ts)",
+  "count": 49,
+  "failures": [
+    {
+      "file": "src/backend/ImageListManager.test.ts",
+      "test": "ImageListManager addImageToShown should append to existing tracker file",
+      "category": "stale-after-baseline-commit",
+      "cause": "Baseline commit 068543d changed tracker path to __dirname/../.. (absolute); tests still expect the cwd-relative path modules/MMM-SynPhotoSlideshow/filesShownTracker.txt",
+      "resolution": "Gate 2: tracker replaced by PlaybackStateStore + DataDirectory; rewrite tests"
+    },
+    {
+      "file": "src/backend/ImageListManager.test.ts",
+      "test": "ImageListManager addImageToShown should create new tracker file if it does not exist",
+      "category": "stale-after-baseline-commit",
+      "cause": "Baseline commit 068543d changed tracker path to __dirname/../.. (absolute); tests still expect the cwd-relative path modules/MMM-SynPhotoSlideshow/filesShownTracker.txt",
+      "resolution": "Gate 2: tracker replaced by PlaybackStateStore + DataDirectory; rewrite tests"
+    },
+    {
+      "file": "src/backend/ImageListManager.test.ts",
+      "test": "ImageListManager resetShownImagesTracker should clear the tracker file",
+      "category": "stale-after-baseline-commit",
+      "cause": "Baseline commit 068543d changed tracker path to __dirname/../.. (absolute); tests still expect the cwd-relative path modules/MMM-SynPhotoSlideshow/filesShownTracker.txt",
+      "resolution": "Gate 2: tracker replaced by PlaybackStateStore + DataDirectory; rewrite tests"
+    },
+    {
+      "file": "src/backend/SynologyPhotosClient.test.ts",
+      "test": "SynologyPhotosClient authenticate should authenticate successfully",
+      "category": "stale-pre-existing",
+      "cause": "authenticate() now logs into FileStation and PhotoStation and logs different messages; logout error logging changed",
+      "resolution": "Gate 2 (Agent A): update when SynologyPhotosClient auth/session handling is reworked"
+    },
+    {
+      "file": "src/backend/SynologyPhotosClient.test.ts",
+      "test": "SynologyPhotosClient authenticate should return false when authentication fails",
+      "category": "stale-pre-existing",
+      "cause": "authenticate() now logs into FileStation and PhotoStation and logs different messages; logout error logging changed",
+      "resolution": "Gate 2 (Agent A): update when SynologyPhotosClient auth/session handling is reworked"
+    },
+    {
+      "file": "src/backend/SynologyPhotosClient.test.ts",
+      "test": "SynologyPhotosClient authenticate should handle network errors",
+      "category": "stale-pre-existing",
+      "cause": "authenticate() now logs into FileStation and PhotoStation and logs different messages; logout error logging changed",
+      "resolution": "Gate 2 (Agent A): update when SynologyPhotosClient auth/session handling is reworked"
+    },
+    {
+      "file": "src/backend/SynologyPhotosClient.test.ts",
+      "test": "SynologyPhotosClient logout should handle logout errors gracefully",
+      "category": "stale-pre-existing",
+      "cause": "authenticate() now logs into FileStation and PhotoStation and logs different messages; logout error logging changed",
+      "resolution": "Gate 2 (Agent A): update when SynologyPhotosClient auth/session handling is reworked"
+    },
+    {
+      "file": "src/backend/SynologyPhotosClient.test.ts",
+      "test": "SynologyPhotosClient integration scenarios should handle complete authentication workflow",
+      "category": "stale-pre-existing",
+      "cause": "authenticate() now logs into FileStation and PhotoStation and logs different messages; logout error logging changed",
+      "resolution": "Gate 2 (Agent A): update when SynologyPhotosClient auth/session handling is reworked"
+    },
+    {
+      "file": "src/frontend/ModuleController.test.ts",
+      "test": "ModuleController getDom should create image info div when showImageInfo is true",
+      "category": "stale-pre-existing",
+      "cause": "Frontend timer/navigation/resume disabled since backendManagesSlideshow=true (commit 8aefc9d); tests still expect frontend-driven slideshow",
+      "resolution": "Gate 2 (Agent C): rewrite with display-ACK protocol and suspend/resume wiring"
+    },
+    {
+      "file": "src/frontend/ModuleController.test.ts",
+      "test": "ModuleController updateImage should request next image when no images in list",
+      "category": "stale-pre-existing",
+      "cause": "Frontend timer/navigation/resume disabled since backendManagesSlideshow=true (commit 8aefc9d); tests still expect frontend-driven slideshow",
+      "resolution": "Gate 2 (Agent C): rewrite with display-ACK protocol and suspend/resume wiring"
+    },
+    {
+      "file": "src/frontend/ModuleController.test.ts",
+      "test": "ModuleController updateImage should request previous image when backToPreviousImage is true",
+      "category": "stale-pre-existing",
+      "cause": "Frontend timer/navigation/resume disabled since backendManagesSlideshow=true (commit 8aefc9d); tests still expect frontend-driven slideshow",
+      "resolution": "Gate 2 (Agent C): rewrite with display-ACK protocol and suspend/resume wiring"
+    },
+    {
+      "file": "src/frontend/ModuleController.test.ts",
+      "test": "ModuleController resume should suspend before resuming",
+      "category": "stale-pre-existing",
+      "cause": "Frontend timer/navigation/resume disabled since backendManagesSlideshow=true (commit 8aefc9d); tests still expect frontend-driven slideshow",
+      "resolution": "Gate 2 (Agent C): rewrite with display-ACK protocol and suspend/resume wiring"
+    },
+    {
+      "file": "src/frontend/ModuleController.test.ts",
+      "test": "ModuleController resume should update image if changeImageOnResume is true",
+      "category": "stale-pre-existing",
+      "cause": "Frontend timer/navigation/resume disabled since backendManagesSlideshow=true (commit 8aefc9d); tests still expect frontend-driven slideshow",
+      "resolution": "Gate 2 (Agent C): rewrite with display-ACK protocol and suspend/resume wiring"
+    },
+    {
+      "file": "src/frontend/ModuleController.test.ts",
+      "test": "ModuleController resume should set timer for next image",
+      "category": "stale-pre-existing",
+      "cause": "Frontend timer/navigation/resume disabled since backendManagesSlideshow=true (commit 8aefc9d); tests still expect frontend-driven slideshow",
+      "resolution": "Gate 2 (Agent C): rewrite with display-ACK protocol and suspend/resume wiring"
+    },
+    {
+      "file": "src/frontend/ModuleController.test.ts",
+      "test": "ModuleController socketNotificationReceived - additional handlers should handle BACKGROUNDSLIDESHOW_NEXT",
+      "category": "stale-pre-existing",
+      "cause": "Frontend timer/navigation/resume disabled since backendManagesSlideshow=true (commit 8aefc9d); tests still expect frontend-driven slideshow",
+      "resolution": "Gate 2 (Agent C): rewrite with display-ACK protocol and suspend/resume wiring"
+    },
+    {
+      "file": "src/frontend/ModuleController.test.ts",
+      "test": "ModuleController socketNotificationReceived - additional handlers should handle BACKGROUNDSLIDESHOW_PREVIOUS",
+      "category": "stale-pre-existing",
+      "cause": "Frontend timer/navigation/resume disabled since backendManagesSlideshow=true (commit 8aefc9d); tests still expect frontend-driven slideshow",
+      "resolution": "Gate 2 (Agent C): rewrite with display-ACK protocol and suspend/resume wiring"
+    },
+    {
+      "file": "src/frontend/ModuleController.test.ts",
+      "test": "ModuleController integration scenarios should handle pause and resume workflow",
+      "category": "stale-pre-existing",
+      "cause": "Frontend timer/navigation/resume disabled since backendManagesSlideshow=true (commit 8aefc9d); tests still expect frontend-driven slideshow",
+      "resolution": "Gate 2 (Agent C): rewrite with display-ACK protocol and suspend/resume wiring"
+    },
+    {
+      "file": "src/backend/SlideshowController.test.ts",
+      "test": "SlideshowController initialize should initialize with valid configuration",
+      "category": "stale-pre-existing",
+      "cause": "Mocks lack batch API (setCurrentBatchOffset, areAllImagesShown, getCurrentCacheSize); refreshImageList/startRefreshTimer removed in commit 0092d07",
+      "resolution": "Gate 2 (Agent B): rewrite against new orchestration (catalog/engine/ACK)"
+    },
+    {
+      "file": "src/backend/SlideshowController.test.ts",
+      "test": "SlideshowController initialize should handle initialization with cache enabled",
+      "category": "stale-pre-existing",
+      "cause": "Mocks lack batch API (setCurrentBatchOffset, areAllImagesShown, getCurrentCacheSize); refreshImageList/startRefreshTimer removed in commit 0092d07",
+      "resolution": "Gate 2 (Agent B): rewrite against new orchestration (catalog/engine/ACK)"
+    },
+    {
+      "file": "src/backend/SlideshowController.test.ts",
+      "test": "SlideshowController initialize should handle initialization with memory monitor enabled",
+      "category": "stale-pre-existing",
+      "cause": "Mocks lack batch API (setCurrentBatchOffset, areAllImagesShown, getCurrentCacheSize); refreshImageList/startRefreshTimer removed in commit 0092d07",
+      "resolution": "Gate 2 (Agent B): rewrite against new orchestration (catalog/engine/ACK)"
+    },
+    {
+      "file": "src/backend/SlideshowController.test.ts",
+      "test": "SlideshowController notification callback should call notification callback when sending notifications",
+      "category": "stale-pre-existing",
+      "cause": "Mocks lack batch API (setCurrentBatchOffset, areAllImagesShown, getCurrentCacheSize); refreshImageList/startRefreshTimer removed in commit 0092d07",
+      "resolution": "Gate 2 (Agent B): rewrite against new orchestration (catalog/engine/ACK)"
+    },
+    {
+      "file": "src/backend/SlideshowController.test.ts",
+      "test": "SlideshowController gatherImageList should gather image list and send FILELIST notification",
+      "category": "stale-pre-existing",
+      "cause": "Mocks lack batch API (setCurrentBatchOffset, areAllImagesShown, getCurrentCacheSize); refreshImageList/startRefreshTimer removed in commit 0092d07",
+      "resolution": "Gate 2 (Agent B): rewrite against new orchestration (catalog/engine/ACK)"
+    },
+    {
+      "file": "src/backend/SlideshowController.test.ts",
+      "test": "SlideshowController gatherImageList should send READY notification when sendNotification is true",
+      "category": "stale-pre-existing",
+      "cause": "Mocks lack batch API (setCurrentBatchOffset, areAllImagesShown, getCurrentCacheSize); refreshImageList/startRefreshTimer removed in commit 0092d07",
+      "resolution": "Gate 2 (Agent B): rewrite against new orchestration (catalog/engine/ACK)"
+    },
+    {
+      "file": "src/backend/SlideshowController.test.ts",
+      "test": "SlideshowController gatherImageList should preload images when cache is enabled",
+      "category": "stale-pre-existing",
+      "cause": "Mocks lack batch API (setCurrentBatchOffset, areAllImagesShown, getCurrentCacheSize); refreshImageList/startRefreshTimer removed in commit 0092d07",
+      "resolution": "Gate 2 (Agent B): rewrite against new orchestration (catalog/engine/ACK)"
+    },
+    {
+      "file": "src/backend/SlideshowController.test.ts",
+      "test": "SlideshowController getNextImage should load images if image list is empty",
+      "category": "stale-pre-existing",
+      "cause": "Mocks lack batch API (setCurrentBatchOffset, areAllImagesShown, getCurrentCacheSize); refreshImageList/startRefreshTimer removed in commit 0092d07",
+      "resolution": "Gate 2 (Agent B): rewrite against new orchestration (catalog/engine/ACK)"
+    },
+    {
+      "file": "src/backend/SlideshowController.test.ts",
+      "test": "SlideshowController getNextImage should display image when available",
+      "category": "stale-pre-existing",
+      "cause": "Mocks lack batch API (setCurrentBatchOffset, areAllImagesShown, getCurrentCacheSize); refreshImageList/startRefreshTimer removed in commit 0092d07",
+      "resolution": "Gate 2 (Agent B): rewrite against new orchestration (catalog/engine/ACK)"
+    },
+    {
+      "file": "src/backend/SlideshowController.test.ts",
+      "test": "SlideshowController getNextImage should reset shown images tracker when at index 0 and showAllImagesBeforeRestart is true",
+      "category": "stale-pre-existing",
+      "cause": "Mocks lack batch API (setCurrentBatchOffset, areAllImagesShown, getCurrentCacheSize); refreshImageList/startRefreshTimer removed in commit 0092d07",
+      "resolution": "Gate 2 (Agent B): rewrite against new orchestration (catalog/engine/ACK)"
+    },
+    {
+      "file": "src/backend/SlideshowController.test.ts",
+      "test": "SlideshowController getNextImage should add image to shown list when showAllImagesBeforeRestart is true",
+      "category": "stale-pre-existing",
+      "cause": "Mocks lack batch API (setCurrentBatchOffset, areAllImagesShown, getCurrentCacheSize); refreshImageList/startRefreshTimer removed in commit 0092d07",
+      "resolution": "Gate 2 (Agent B): rewrite against new orchestration (catalog/engine/ACK)"
+    },
+    {
+      "file": "src/backend/SlideshowController.test.ts",
+      "test": "SlideshowController getNextImage should schedule retry when no images available",
+      "category": "stale-pre-existing",
+      "cause": "Mocks lack batch API (setCurrentBatchOffset, areAllImagesShown, getCurrentCacheSize); refreshImageList/startRefreshTimer removed in commit 0092d07",
+      "resolution": "Gate 2 (Agent B): rewrite against new orchestration (catalog/engine/ACK)"
+    },
+    {
+      "file": "src/backend/SlideshowController.test.ts",
+      "test": "SlideshowController getNextImage should not schedule multiple retries",
+      "category": "stale-pre-existing",
+      "cause": "Mocks lack batch API (setCurrentBatchOffset, areAllImagesShown, getCurrentCacheSize); refreshImageList/startRefreshTimer removed in commit 0092d07",
+      "resolution": "Gate 2 (Agent B): rewrite against new orchestration (catalog/engine/ACK)"
+    },
+    {
+      "file": "src/backend/SlideshowController.test.ts",
+      "test": "SlideshowController getNextImage should handle null image from getNextImage",
+      "category": "stale-pre-existing",
+      "cause": "Mocks lack batch API (setCurrentBatchOffset, areAllImagesShown, getCurrentCacheSize); refreshImageList/startRefreshTimer removed in commit 0092d07",
+      "resolution": "Gate 2 (Agent B): rewrite against new orchestration (catalog/engine/ACK)"
+    },
+    {
+      "file": "src/backend/SlideshowController.test.ts",
+      "test": "SlideshowController refreshImageList should refresh the image list and maintain position",
+      "category": "stale-pre-existing",
+      "cause": "Mocks lack batch API (setCurrentBatchOffset, areAllImagesShown, getCurrentCacheSize); refreshImageList/startRefreshTimer removed in commit 0092d07",
+      "resolution": "Gate 2 (Agent B): rewrite against new orchestration (catalog/engine/ACK)"
+    },
+    {
+      "file": "src/backend/SlideshowController.test.ts",
+      "test": "SlideshowController refreshImageList should reset position when current index exceeds new list length",
+      "category": "stale-pre-existing",
+      "cause": "Mocks lack batch API (setCurrentBatchOffset, areAllImagesShown, getCurrentCacheSize); refreshImageList/startRefreshTimer removed in commit 0092d07",
+      "resolution": "Gate 2 (Agent B): rewrite against new orchestration (catalog/engine/ACK)"
+    },
+    {
+      "file": "src/backend/SlideshowController.test.ts",
+      "test": "SlideshowController refreshImageList should restart refresh timer after refreshing",
+      "category": "stale-pre-existing",
+      "cause": "Mocks lack batch API (setCurrentBatchOffset, areAllImagesShown, getCurrentCacheSize); refreshImageList/startRefreshTimer removed in commit 0092d07",
+      "resolution": "Gate 2 (Agent B): rewrite against new orchestration (catalog/engine/ACK)"
+    },
+    {
+      "file": "src/backend/SlideshowController.test.ts",
+      "test": "SlideshowController refreshImageList should handle refresh when config is null",
+      "category": "stale-pre-existing",
+      "cause": "Mocks lack batch API (setCurrentBatchOffset, areAllImagesShown, getCurrentCacheSize); refreshImageList/startRefreshTimer removed in commit 0092d07",
+      "resolution": "Gate 2 (Agent B): rewrite against new orchestration (catalog/engine/ACK)"
+    },
+    {
+      "file": "src/backend/SlideshowController.test.ts",
+      "test": "SlideshowController pause and play should start timers when playing",
+      "category": "stale-pre-existing",
+      "cause": "Mocks lack batch API (setCurrentBatchOffset, areAllImagesShown, getCurrentCacheSize); refreshImageList/startRefreshTimer removed in commit 0092d07",
+      "resolution": "Gate 2 (Agent B): rewrite against new orchestration (catalog/engine/ACK)"
+    },
+    {
+      "file": "src/backend/SlideshowController.test.ts",
+      "test": "SlideshowController integration should handle complete initialization and control workflow",
+      "category": "stale-pre-existing",
+      "cause": "Mocks lack batch API (setCurrentBatchOffset, areAllImagesShown, getCurrentCacheSize); refreshImageList/startRefreshTimer removed in commit 0092d07",
+      "resolution": "Gate 2 (Agent B): rewrite against new orchestration (catalog/engine/ACK)"
+    },
+    {
+      "file": "src/backend/ImageProcessor.test.ts",
+      "test": "ImageProcessor resizeImage should convert buffer to base64 data URL",
+      "category": "stale-pre-existing",
+      "cause": "readFile callback now receives (data, metadata) and ImageCache.get/set take (url, synologyId, spaceId); assertions expect old signatures",
+      "resolution": "Gate 2 (Agent D/B): update when ImageProcessor returns a typed result"
+    },
+    {
+      "file": "src/backend/ImageProcessor.test.ts",
+      "test": "ImageProcessor readFileRaw should extract file extension",
+      "category": "stale-pre-existing",
+      "cause": "readFile callback now receives (data, metadata) and ImageCache.get/set take (url, synologyId, spaceId); assertions expect old signatures",
+      "resolution": "Gate 2 (Agent D/B): update when ImageProcessor returns a typed result"
+    },
+    {
+      "file": "src/backend/ImageProcessor.test.ts",
+      "test": "ImageProcessor readFileRaw should create data URL with correct format",
+      "category": "stale-pre-existing",
+      "cause": "readFile callback now receives (data, metadata) and ImageCache.get/set take (url, synologyId, spaceId); assertions expect old signatures",
+      "resolution": "Gate 2 (Agent D/B): update when ImageProcessor returns a typed result"
+    },
+    {
+      "file": "src/backend/ImageProcessor.test.ts",
+      "test": "ImageProcessor readFileRaw should handle different file extensions",
+      "category": "stale-pre-existing",
+      "cause": "readFile callback now receives (data, metadata) and ImageCache.get/set take (url, synologyId, spaceId); assertions expect old signatures",
+      "resolution": "Gate 2 (Agent D/B): update when ImageProcessor returns a typed result"
+    },
+    {
+      "file": "src/backend/ImageProcessor.test.ts",
+      "test": "ImageProcessor downloadSynologyImage should check cache first when caching is enabled",
+      "category": "stale-pre-existing",
+      "cause": "readFile callback now receives (data, metadata) and ImageCache.get/set take (url, synologyId, spaceId); assertions expect old signatures",
+      "resolution": "Gate 2 (Agent D/B): update when ImageProcessor returns a typed result"
+    },
+    {
+      "file": "src/backend/ImageProcessor.test.ts",
+      "test": "ImageProcessor downloadSynologyImage should return cached image if available",
+      "category": "stale-pre-existing",
+      "cause": "readFile callback now receives (data, metadata) and ImageCache.get/set take (url, synologyId, spaceId); assertions expect old signatures",
+      "resolution": "Gate 2 (Agent D/B): update when ImageProcessor returns a typed result"
+    },
+    {
+      "file": "src/backend/ImageProcessor.test.ts",
+      "test": "ImageProcessor downloadSynologyImage should convert buffer to base64 data URL",
+      "category": "stale-pre-existing",
+      "cause": "readFile callback now receives (data, metadata) and ImageCache.get/set take (url, synologyId, spaceId); assertions expect old signatures",
+      "resolution": "Gate 2 (Agent D/B): update when ImageProcessor returns a typed result"
+    },
+    {
+      "file": "src/backend/ImageProcessor.test.ts",
+      "test": "ImageProcessor downloadSynologyImage should cache downloaded image when caching is enabled",
+      "category": "stale-pre-existing",
+      "cause": "readFile callback now receives (data, metadata) and ImageCache.get/set take (url, synologyId, spaceId); assertions expect old signatures",
+      "resolution": "Gate 2 (Agent D/B): update when ImageProcessor returns a typed result"
+    },
+    {
+      "file": "src/backend/ImageProcessor.test.ts",
+      "test": "ImageProcessor integration scenarios should handle complete local file resize workflow",
+      "category": "stale-pre-existing",
+      "cause": "readFile callback now receives (data, metadata) and ImageCache.get/set take (url, synologyId, spaceId); assertions expect old signatures",
+      "resolution": "Gate 2 (Agent D/B): update when ImageProcessor returns a typed result"
+    },
+    {
+      "file": "src/backend/ImageProcessor.test.ts",
+      "test": "ImageProcessor integration scenarios should handle complete raw file read workflow",
+      "category": "stale-pre-existing",
+      "cause": "readFile callback now receives (data, metadata) and ImageCache.get/set take (url, synologyId, spaceId); assertions expect old signatures",
+      "resolution": "Gate 2 (Agent D/B): update when ImageProcessor returns a typed result"
+    },
+    {
+      "file": "src/backend/ImageProcessor.test.ts",
+      "test": "ImageProcessor integration scenarios should handle complete Synology download with cache workflow",
+      "category": "stale-pre-existing",
+      "cause": "readFile callback now receives (data, metadata) and ImageCache.get/set take (url, synologyId, spaceId); assertions expect old signatures",
+      "resolution": "Gate 2 (Agent D/B): update when ImageProcessor returns a typed result"
+    },
+    {
+      "file": "src/backend/ImageProcessor.test.ts",
+      "test": "ImageProcessor integration scenarios should serve from cache on subsequent Synology requests",
+      "category": "stale-pre-existing",
+      "cause": "readFile callback now receives (data, metadata) and ImageCache.get/set take (url, synologyId, spaceId); assertions expect old signatures",
+      "resolution": "Gate 2 (Agent D/B): update when ImageProcessor returns a typed result"
+    }
+  ]
+}
