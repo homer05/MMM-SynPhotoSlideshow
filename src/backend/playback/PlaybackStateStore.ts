@@ -1,15 +1,17 @@
 /**
  * Persistent playback state + append-only ACK journal (IR07 / IR12 / IR19).
  *
- * Guarantees:
- * - Journal appends are fsynced before an ACK is considered durable.
+ * Guarantees (IR45 – at-least-once, not exactly-once):
+ * - Journal appends are fsynced before an ACK/FAIL is considered durable.
  * - Full state snapshots are periodic (and on cycle / compact), not every ACK.
- * - Replay applies only journal entries for the snapshot's cycleId with
- *   seq > journalWatermark (cross-cycle ACKs never resurrect displayed).
- * - Double / late ACKs are ignored by token at the engine; journal replay is
- *   idempotent via watermark + displayed set.
+ * - Replay applies only journal entries for the snapshot's cycleId AND matching
+ *   sourceFingerprint with seq > journalWatermark (IR12 / IR32).
+ * - Fail entries restore retries / quarantine / failedDisplays (IR34).
+ * - Ambiguous legacy journal lines without a matching sourceFingerprint are
+ *   skipped (watermark advanced only) when the snapshot has a sourceFingerprint.
  * - On crash between display and journal fsync the photo may show again once
- *   (at-least-once; prefer repeat over silent loss).
+ *   (prefer repeat over silent loss). Directory fsync is best-effort on Linux;
+ *   Windows durability ordering is not claimed.
  */
 
 import * as fs from 'node:fs';
@@ -39,6 +41,10 @@ export interface JournalEntry {
   cycleId?: number;
   /** Generation / source fingerprint binding (optional) */
   sourceFingerprint?: string;
+  /** Fail-event payload (IR34) */
+  attempts?: number;
+  reason?: string;
+  quarantined?: boolean;
 }
 
 export interface PlaybackStateStoreOptions {
@@ -48,6 +54,14 @@ export interface PlaybackStateStoreOptions {
   maxJournalBytes?: number;
   /** When false, skip `.bak` copies on periodic snapshots (IR19) */
   keepStateBackup?: boolean;
+  /** IR35 – isolate state/journal under data/instances/<key>/ when no legacy flat data */
+  instanceKey?: string;
+}
+
+export interface CommitFailMeta {
+  attempts: number;
+  reason?: string;
+  quarantined?: boolean;
 }
 
 const DEFAULT_SNAPSHOT_EVERY = 25;
@@ -91,7 +105,9 @@ export default class PlaybackStateStore {
     dataDirOverride?: string,
     options: PlaybackStateStoreOptions = {}
   ) {
-    this.paths = resolveDataPaths(moduleRoot, dataDirOverride);
+    this.paths = resolveDataPaths(moduleRoot, dataDirOverride, {
+      instanceKey: options.instanceKey
+    });
     this.snapshotEveryAcks = Math.max(
       1,
       options.snapshotEveryAcks ?? DEFAULT_SNAPSHOT_EVERY
@@ -256,15 +272,21 @@ export default class PlaybackStateStore {
   async commitFail(
     state: PlaybackState,
     token: string,
-    key: PhotoKey
+    key: PhotoKey,
+    meta?: CommitFailMeta
   ): Promise<PlaybackState> {
     return this.enqueue(async () => {
+      const attempts = meta?.attempts ?? state.retries[key] ?? 0;
+      const quarantined = meta?.quarantined ?? Boolean(state.quarantined[key]);
       await this.appendJournalUnlocked({
         kind: 'fail',
         token,
         key,
         cycleId: state.cycleId,
-        sourceFingerprint: state.sourceFingerprint
+        sourceFingerprint: state.sourceFingerprint,
+        attempts,
+        reason: meta?.reason,
+        quarantined
       });
       return state;
     });
@@ -298,7 +320,8 @@ export default class PlaybackStateStore {
   }
 
   /**
-   * Apply only ack entries for this cycle with seq > watermark (IR12).
+   * Apply ack/fail entries for this cycle + source with seq > watermark
+   * (IR12 / IR32 / IR34).
    */
   private replayJournal(
     state: PlaybackState,
@@ -319,21 +342,29 @@ export default class PlaybackStateStore {
     for (const entry of journal) {
       if (entry.seq <= watermark) continue;
 
-      if (entry.kind === 'cycle') {
-        // A cycle marker with a higher cycleId than the snapshot means the
-        // snapshot is stale relative to the journal; trust the snapshot's
-        // cycleId (written after the marker) and skip older markers.
+      if (entry.kind === 'cycle' || entry.kind === 'compact') {
+        maxApplied = Math.max(maxApplied, entry.seq);
+        continue;
+      }
+
+      // IR32 – never apply entries from another source / generation
+      if (!this.journalEntryMatchesSource(state, entry)) {
+        maxApplied = Math.max(maxApplied, entry.seq);
+        continue;
+      }
+
+      if (entry.cycleId !== undefined && entry.cycleId !== state.cycleId) {
+        maxApplied = Math.max(maxApplied, entry.seq);
+        continue;
+      }
+
+      if (entry.kind === 'fail' && entry.key) {
+        this.applyFailEntry(next, entry);
         maxApplied = Math.max(maxApplied, entry.seq);
         continue;
       }
 
       if (entry.kind !== 'ack' || !entry.key) {
-        maxApplied = Math.max(maxApplied, entry.seq);
-        continue;
-      }
-
-      // Cross-cycle ACKs must never mark displayed in the new cycle
-      if (entry.cycleId !== undefined && entry.cycleId !== state.cycleId) {
         maxApplied = Math.max(maxApplied, entry.seq);
         continue;
       }
@@ -347,11 +378,47 @@ export default class PlaybackStateStore {
       next.displayed.push(entry.key);
       next.pending = next.pending.filter((k) => k !== entry.key);
       next.lastDisplayed = entry.key;
+      delete next.retries[entry.key];
       maxApplied = Math.max(maxApplied, entry.seq);
     }
 
     next.journalWatermark = maxApplied;
     return next;
+  }
+
+  /**
+   * When the snapshot carries a sourceFingerprint, journal entries must match
+   * it. Entries missing a fingerprint are treated as ambiguous legacy and
+   * skipped (IR32).
+   */
+  private journalEntryMatchesSource(
+    state: PlaybackState,
+    entry: JournalEntry
+  ): boolean {
+    if (!state.sourceFingerprint) return true;
+    if (!entry.sourceFingerprint) return false;
+    return entry.sourceFingerprint === state.sourceFingerprint;
+  }
+
+  private applyFailEntry(next: PlaybackState, entry: JournalEntry): void {
+    const key = entry.key!;
+    if (next.displayed.includes(key)) return;
+    const attempts = entry.attempts ?? next.retries[key] ?? 1;
+    if (entry.quarantined) {
+      next.quarantined[key] = {
+        reason: entry.reason || 'display-failed',
+        since: entry.at,
+        attempts
+      };
+      delete next.retries[key];
+      next.pending = next.pending.filter((k) => k !== key);
+    } else {
+      next.retries[key] = Math.max(next.retries[key] ?? 0, attempts);
+      if (!next.pending.includes(key)) {
+        next.pending = [...next.pending, key];
+      }
+    }
+    next.failedDisplays = Math.max(next.failedDisplays ?? 0, attempts);
   }
 
   private async maybeCompact(

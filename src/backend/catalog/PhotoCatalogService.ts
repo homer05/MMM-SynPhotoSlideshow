@@ -63,12 +63,23 @@ export default class PhotoCatalogService {
 
   private active: CatalogSnapshot | null = null;
 
+  /** Bound at controller start – stamped onto saved catalogs (IR35) */
+  private sourceFingerprint: string | undefined;
+
   constructor(store?: CatalogStore) {
     this.store = store ?? new CatalogStore();
   }
 
-  async loadActive(): Promise<CatalogSnapshot | null> {
-    this.active = await this.store.load();
+  setSourceFingerprint(fingerprint: string): void {
+    this.sourceFingerprint = fingerprint;
+  }
+
+  async loadActive(
+    expectedSourceFingerprint?: string
+  ): Promise<CatalogSnapshot | null> {
+    this.active = await this.store.load(
+      expectedSourceFingerprint ?? this.sourceFingerprint
+    );
     return this.active;
   }
 
@@ -119,7 +130,8 @@ export default class PhotoCatalogService {
         scannedAt: last.scannedAt,
         sourceNs,
         entries: last.entries,
-        stats: last.stats
+        stats: last.stats,
+        sourceFingerprint: this.sourceFingerprint
       };
       await this.store.save(snapshot);
       this.active = snapshot;

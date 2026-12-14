@@ -12,23 +12,47 @@ import {
 } from '../playback/DataDirectory';
 import { CATALOG_SCHEMA, type CatalogSnapshot } from '../playback/types';
 
+export interface CatalogStoreOptions {
+  /** IR35 – isolate catalog under data/instances/<key>/ when no legacy flat data */
+  instanceKey?: string;
+}
+
 export default class CatalogStore {
   private readonly paths: DataPaths;
 
-  constructor(moduleRoot?: string, dataDirOverride?: string) {
-    this.paths = resolveDataPaths(moduleRoot, dataDirOverride);
+  constructor(
+    moduleRoot?: string,
+    dataDirOverride?: string,
+    options: CatalogStoreOptions = {}
+  ) {
+    this.paths = resolveDataPaths(moduleRoot, dataDirOverride, {
+      instanceKey: options.instanceKey
+    });
   }
 
   get filePath(): string {
     return this.paths.catalogFile;
   }
 
-  async load(): Promise<CatalogSnapshot | null> {
+  async load(
+    expectedSourceFingerprint?: string
+  ): Promise<CatalogSnapshot | null> {
     const snap = await readJsonFile<CatalogSnapshot>(this.paths.catalogFile);
     if (!snap) return null;
     if (snap.schemaVersion !== CATALOG_SCHEMA) {
       Log.warn(
         `Catalog schema ${String(snap.schemaVersion)} unsupported; ignoring`
+      );
+      return null;
+    }
+    // IR35 – refuse offline catalog from a different source/account/instance
+    if (
+      expectedSourceFingerprint &&
+      snap.sourceFingerprint &&
+      snap.sourceFingerprint !== expectedSourceFingerprint
+    ) {
+      Log.warn(
+        'Offline catalog sourceFingerprint mismatch – ignoring persisted catalog'
       );
       return null;
     }

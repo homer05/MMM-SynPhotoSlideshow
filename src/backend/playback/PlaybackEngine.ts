@@ -223,10 +223,13 @@ export default class PlaybackEngine {
       pending = shuffleKeys([...catalogKeys], this.rng);
     }
 
+    // IR36 – preserve source/journal/diagnostics; only catalog-derived fields change
     this.state = {
       schemaVersion: PLAYBACK_STATE_SCHEMA,
       fingerprint: snapshot.fingerprint,
+      sourceFingerprint: current.sourceFingerprint,
       cycleId: current.cycleId || 1,
+      journalWatermark: current.journalWatermark,
       pending,
       displayed,
       retries,
@@ -236,7 +239,11 @@ export default class PlaybackEngine {
       inFlight:
         current.inFlight && catalogKeys.has(current.inFlight.key)
           ? current.inFlight
-          : undefined
+          : undefined,
+      unexpectedRepeats: current.unexpectedRepeats,
+      manualReshows: current.manualReshows,
+      failedDisplays: current.failedDisplays,
+      completedCycles: current.completedCycles
     };
     return this.state;
   }

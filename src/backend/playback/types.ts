@@ -82,6 +82,11 @@ export interface CatalogSnapshot {
   sourceNs: string;
   entries: CatalogEntry[];
   stats: SourceStats[];
+  /**
+   * Source/config fingerprint at scan time (IR35).
+   * Offline restore must refuse a catalog whose source does not match.
+   */
+  sourceFingerprint?: string;
 }
 
 export interface QuarantineEntry {

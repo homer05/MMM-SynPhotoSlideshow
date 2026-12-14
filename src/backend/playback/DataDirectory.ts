@@ -5,6 +5,10 @@
  * /home/pi/MagicMirror/modules/MMM-SynPhotoSlideshow). Defaults therefore use
  * __dirname directly – never __dirname/../.. (that lands in the MagicMirror
  * root and is the F09 bug).
+ *
+ * IR35 – when an instanceKey is provided and no legacy flat data files exist,
+ * state/catalog/journal live under data/instances/<instanceKey>/. Image cache
+ * paths are unchanged (cache keys remain thumbnail_<id>_<space>).
  */
 
 import * as fs from 'node:fs';
@@ -23,6 +27,11 @@ export interface DataPaths {
   legacyTrackers: string[];
 }
 
+export interface ResolveDataPathsOptions {
+  /** Per-module-instance + source key (IR35). Ignored when dataDirOverride is set. */
+  instanceKey?: string;
+}
+
 const defaultModuleRoot = (): string => {
   // In the rollup bundle this is the module root. In Jest it is src/backend/playback
   // → walk up to the package root when that looks wrong.
@@ -33,15 +42,37 @@ const defaultModuleRoot = (): string => {
   return here;
 };
 
+const hasLegacyFlatData = (flatDataDir: string): boolean => {
+  try {
+    return (
+      fs.existsSync(path.join(flatDataDir, 'catalog.json')) ||
+      fs.existsSync(path.join(flatDataDir, 'playback-state.json')) ||
+      fs.existsSync(path.join(flatDataDir, 'playback-journal.log'))
+    );
+  } catch {
+    return false;
+  }
+};
+
 export const resolveDataPaths = (
   moduleRoot = defaultModuleRoot(),
-  dataDirOverride?: string
+  dataDirOverride?: string,
+  options: ResolveDataPathsOptions = {}
 ): DataPaths => {
-  let dataDir = path.join(moduleRoot, 'data');
+  const flatDataDir = path.join(moduleRoot, 'data');
+  let dataDir = flatDataDir;
+
   if (dataDirOverride) {
     dataDir = path.isAbsolute(dataDirOverride)
       ? dataDirOverride
       : path.join(moduleRoot, dataDirOverride);
+  } else if (options.instanceKey) {
+    // Preserve existing single-NAS installs that already wrote flat data/ (IR35)
+    if (hasLegacyFlatData(flatDataDir)) {
+      dataDir = flatDataDir;
+    } else {
+      dataDir = path.join(flatDataDir, 'instances', options.instanceKey);
+    }
   }
 
   const magicMirrorRoot = path.resolve(moduleRoot, '..', '..');
@@ -68,11 +99,20 @@ export const ensureDataDir = (paths: DataPaths): void => {
 export interface WriteJsonAtomicOptions {
   /** When false, skip copying the previous file to `.bak` (IR19 – reduce SD wear) */
   keepBackup?: boolean;
+  /**
+   * Best-effort directory fsync after rename (Linux durability, IR45).
+   * No-op / ignored when unsupported (e.g. Windows).
+   */
+  syncDirectory?: boolean;
 }
 
 /**
  * Atomic JSON write: write tmp → fsync → rename.
  * Optional `.bak` of the previous file (default true for safety on rare snapshots).
+ *
+ * Crash claims (IR45): at-least-once durability after journal/state fsync + rename.
+ * Directory fsync is best-effort on Linux; Windows may not durably order directory
+ * entries the same way – do not claim exactly-once or power-loss proof on NTFS.
  */
 export const writeJsonAtomic = async (
   filePath: string,
@@ -102,6 +142,18 @@ export const writeJsonAtomic = async (
     }
   }
   await fs.promises.rename(tmp, filePath);
+  if (options.syncDirectory !== false && process.platform !== 'win32') {
+    try {
+      const dirHandle = await fs.promises.open(dir, 'r');
+      try {
+        await dirHandle.sync();
+      } finally {
+        await dirHandle.close();
+      }
+    } catch {
+      // Directory fsync not supported on all FS types
+    }
+  }
 };
 
 export const readJsonFile = async <T>(filePath: string): Promise<T | null> => {

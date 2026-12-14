@@ -24,7 +24,10 @@ import CatalogStore from './catalog/CatalogStore';
 import PlaybackEngine from './playback/PlaybackEngine';
 import PlaybackStateStore from './playback/PlaybackStateStore';
 import { migrateLegacyTrackers } from './playback/LegacyTrackerMigration';
-import { computeSourceFingerprint } from './playback/sourceFingerprint';
+import {
+  computeSourceFingerprint,
+  instanceDataKey
+} from './playback/sourceFingerprint';
 import type { DisplayAck, DisplayFailed, PhotoKey } from './playback/types';
 import {
   computeBackoffMs,
@@ -197,11 +200,18 @@ export default class SlideshowController {
   }
 
   private async startReliablePlayback(config: ModuleConfig): Promise<void> {
-    this.playbackStore = new PlaybackStateStore(undefined, config.dataDir);
-    this.catalogService = new PhotoCatalogService(
-      new CatalogStore(undefined, config.dataDir)
-    );
     this.sourceFingerprint = computeSourceFingerprint(config);
+    const instanceKey = instanceDataKey(
+      config.identifier,
+      this.sourceFingerprint
+    );
+    this.playbackStore = new PlaybackStateStore(undefined, config.dataDir, {
+      instanceKey
+    });
+    this.catalogService = new PhotoCatalogService(
+      new CatalogStore(undefined, config.dataDir, { instanceKey })
+    );
+    this.catalogService.setSourceFingerprint(this.sourceFingerprint);
     this.playbackEngine = new PlaybackEngine({
       // IR26: explicit sequential order when randomize is false (not a fixed RNG)
       rng: undefined
@@ -224,15 +234,18 @@ export default class SlideshowController {
     const sources = this.buildCatalogSources(config);
     const hasLegacyOnlyFilters =
       sources.length === 0 &&
-      Boolean(config.synologyAlbumName ||
-        (config.synologyTagNames && config.synologyTagNames.length > 0) ||
-        config.synologyShareToken);
+      Boolean(
+        config.synologyAlbumName ||
+          (config.synologyTagNames && config.synologyTagNames.length > 0) ||
+          config.synologyShareToken
+      );
 
     const client = await this.synologyManager.ensureClient(config);
     const pageSize = config.synologyPageSize || config.synologyMaxPhotos || 500;
     const catalogLimit = config.synologyCatalogLimit ?? 0;
 
-    let snapshot = await this.catalogService.loadActive();
+    // IR35 – offline catalog only when source identity matches
+    let snapshot = await this.catalogService.loadActive(this.sourceFingerprint);
 
     if (client && sources.length > 0) {
       const scan = await this.catalogService.scanWithClient(
@@ -524,7 +537,14 @@ export default class SlideshowController {
 
     try {
       if (failedKey) {
-        await this.playbackStore.commitFail(state, failure.token, failedKey);
+        await this.playbackStore.commitFail(state, failure.token, failedKey, {
+          attempts:
+            state.retries[failedKey] ??
+            state.quarantined[failedKey]?.attempts ??
+            0,
+          reason: failure.reason,
+          quarantined: Boolean(state.quarantined[failedKey])
+        });
       } else {
         await this.playbackStore.save(state);
       }
