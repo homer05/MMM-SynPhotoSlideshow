@@ -20,6 +20,7 @@ interface LoggerInterface {
 class Logger {
   // Lazily load the MagicMirror logger when first needed
   private _log: LoggerInterface | null = null;
+
   private _logLevel: LogLevel = 'info';
 
   /**
@@ -54,11 +55,22 @@ class Logger {
    */
   private _getLogger(): LoggerInterface {
     if (!this._log) {
-      try {
-        // eslint-disable-next-line @typescript-eslint/no-require-imports
-        this._log = require('../../../js/logger.js') as LoggerInterface;
-      } catch {
-        // Fallback to console if logger not available (e.g., in tests)
+      // F21 – try MagicMirror logger from several runtime layouts
+      const candidates = [
+        '../../../js/logger.js', // jest / src layout
+        '../../js/logger.js', // module nested under modules/
+        '../js/logger.js' // unexpected but harmless
+      ];
+      for (const candidate of candidates) {
+        try {
+          // eslint-disable-next-line @typescript-eslint/no-require-imports
+          this._log = require(candidate) as LoggerInterface;
+          break;
+        } catch {
+          // try next
+        }
+      }
+      if (!this._log) {
         this._log = console;
       }
     }
@@ -66,15 +78,28 @@ class Logger {
   }
 
   /**
-   * Format message with module prefix
+   * Format message with module prefix. F27 – never echo raw base64 image payloads.
    * @private
    */
   private _formatMessage(message: string): string {
-    // If message already has the prefix, don't add it again
-    if (typeof message === 'string' && message.startsWith(LOG_PREFIX)) {
-      return message;
+    let text = message;
+    if (typeof text === 'string' && text.includes('data:image')) {
+      text = text.replace(
+        /data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+/gu,
+        'data:image/…;base64,[redacted]'
+      );
     }
-    return `${LOG_PREFIX} ${message}`;
+    if (
+      typeof text === 'string' &&
+      text.length > 500 &&
+      /[A-Za-z0-9+/=]{200,}/u.test(text)
+    ) {
+      text = `${text.slice(0, 120)}…[redacted long payload]`;
+    }
+    if (typeof text === 'string' && text.startsWith(LOG_PREFIX)) {
+      return text;
+    }
+    return `${LOG_PREFIX} ${text}`;
   }
 
   /**

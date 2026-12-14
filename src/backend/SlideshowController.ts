@@ -494,6 +494,28 @@ export default class SlideshowController {
     });
   }
 
+  /**
+   * Optional diagnostics snapshot (off unless playbackDiagnosticsEnabled).
+   * Aggregates only – no filenames, credentials, or tokens.
+   */
+  getDiagnosticsSnapshot(): Record<string, string | number> | null {
+    if (!this.playbackEngine) return null;
+    const c = this.playbackEngine.counters();
+    const state = this.playbackEngine.getState();
+    return {
+      catalogPhotos: c.catalogTotal,
+      cycle: c.cycleId,
+      displayed: c.successfullyDisplayed,
+      pending: c.pending,
+      quarantined: c.quarantined,
+      unexpectedRepeats: c.unexpectedRepeats,
+      coveragePercent: Number((c.playbackCoverage * 100).toFixed(2)),
+      completedCycles: state.completedCycles ?? 0,
+      nasStatus: this.globalFailureStreak > 0 ? 'degraded' : 'online',
+      playbackStarted: this.playbackStarted ? 1 : 0
+    };
+  }
+
   private logPlaybackDiagnostics(): void {
     if (!this.playbackEngine || !this.config?.playbackDiagnosticsEnabled) {
       const c = this.playbackEngine?.counters();
@@ -564,6 +586,21 @@ export default class SlideshowController {
     this.activeDisplayKey = null;
     this.globalFailureStreak = 0;
     this.clearNasRecoveryTimer();
+
+    // IR43 – successful display only after validated ACK
+    if (this.imageDisplayLogger && key) {
+      const entry = this.playbackEngine.getCatalogEntry(key);
+      void this.imageDisplayLogger.logEvent(
+        'display-success',
+        {
+          identifier: this.config?.identifier || '',
+          path: entry?.filename || key,
+          metadata: undefined
+        },
+        entry?.synologyId
+      );
+    }
+
     this.logPlaybackDiagnostics();
 
     if (this.playbackEngine.isCycleComplete()) {
@@ -1135,8 +1172,10 @@ export default class SlideshowController {
           key,
           metadata
         };
+        // IR43 – log request here; success only after validated ACK
         if (this.imageDisplayLogger) {
-          void this.imageDisplayLogger.logImageDisplay(
+          void this.imageDisplayLogger.logEvent(
+            'display-requested',
             payload,
             entry.synologyId
           );

@@ -36,6 +36,9 @@ class ImageCache {
 
   private currentCacheSize = 0;
 
+  /** F24 – full directory walk only when dirty */
+  private cacheSizeDirty = true;
+
   private maxCacheSize = 0;
 
   private readonly preloadDelay: number;
@@ -123,6 +126,7 @@ class ImageCache {
       }
 
       this.currentCacheSize = totalSize;
+      this.cacheSizeDirty = false;
       Log.debug(
         `Current cache size: ${(totalSize / 1024 / 1024).toFixed(2)}MB`
       );
@@ -133,11 +137,20 @@ class ImageCache {
   }
 
   /**
-   * Get current cache size in MB
+   * Get current cache size in MB.
+   * F24 – avoid a full directory walk on every call; recalculate only when dirty
+   * (after init / eviction / clear) or when forced.
    */
-  async getCurrentCacheSize(): Promise<number> {
-    await this.calculateCacheSize();
+  async getCurrentCacheSize(forceRecalculate = false): Promise<number> {
+    if (forceRecalculate || this.cacheSizeDirty) {
+      await this.calculateCacheSize();
+      this.cacheSizeDirty = false;
+    }
     return Math.round(this.currentCacheSize / 1024 / 1024);
+  }
+
+  markCacheSizeDirty(): void {
+    this.cacheSizeDirty = true;
   }
 
   /**
@@ -190,14 +203,19 @@ class ImageCache {
 
         try {
           // PROTECTION: Never delete photo_metadata.json (even if it somehow ends up in cache dir)
-          if (file.name === 'photo_metadata.json' || file.name.endsWith('photo_metadata.json')) {
-            Log.debug(`Skipping photo_metadata.json in eviction (protected file)`);
+          if (
+            file.name === 'photo_metadata.json' ||
+            file.name.endsWith('photo_metadata.json')
+          ) {
+            Log.debug(
+              `Skipping photo_metadata.json in eviction (protected file)`
+            );
             continue;
           }
-          
+
           await fsPromises.unlink(file.path);
           // Extract key from filename (remove extension)
-          const key = file.name.replace(/\.(jpg|jpeg|png|heic|webp)$/i, '');
+          const key = file.name.replace(/\.(?:jpg|jpeg|png|heic|webp)$/iu, '');
           this.cache.del(key);
           this.currentCacheSize -= file.size;
           Log.debug(
@@ -218,20 +236,33 @@ class ImageCache {
    * Generate cache key from image URL or path
    * If synologyId and spaceId are provided, use a consistent key based on these IDs
    */
-  getCacheKey(imageIdentifier: string, synologyId?: number, spaceId?: number | null): string {
+  getCacheKey(
+    imageIdentifier: string,
+    synologyId?: number,
+    spaceId?: number | null
+  ): string {
     // Check if this is already a consistent cache key (original_ or thumbnail_)
-    if (imageIdentifier.startsWith('original_') || imageIdentifier.startsWith('thumbnail_')) {
+    if (
+      imageIdentifier.startsWith('original_') ||
+      imageIdentifier.startsWith('thumbnail_')
+    ) {
       return imageIdentifier; // Already a consistent key
     }
-    
+
     // For Synology images, use consistent key based on synologyId and spaceId
     if (synologyId !== undefined) {
       // Check if this is a Synology URL for original files
-      if (imageIdentifier.includes('SYNO.Foto.Download') || imageIdentifier.includes('SYNO.FotoTeam.Download')) {
+      if (
+        imageIdentifier.includes('SYNO.Foto.Download') ||
+        imageIdentifier.includes('SYNO.FotoTeam.Download')
+      ) {
         return `original_${synologyId}_${spaceId || 0}`;
       }
       // Check if this is a Synology URL for thumbnails
-      if (imageIdentifier.includes('SYNO.Foto.Thumbnail') || imageIdentifier.includes('SYNO.FotoTeam.Thumbnail')) {
+      if (
+        imageIdentifier.includes('SYNO.Foto.Thumbnail') ||
+        imageIdentifier.includes('SYNO.FotoTeam.Thumbnail')
+      ) {
         return `thumbnail_${synologyId}_${spaceId || 0}`;
       }
       // Default to thumbnail for Synology images if URL type is unclear
@@ -247,7 +278,11 @@ class ImageCache {
    * @param synologyId - Optional Synology photo ID for consistent caching
    * @param spaceId - Optional space ID for consistent caching
    */
-  async get(imageIdentifier: string, synologyId?: number, spaceId?: number | null): Promise<string | null> {
+  async get(
+    imageIdentifier: string,
+    synologyId?: number,
+    spaceId?: number | null
+  ): Promise<string | null> {
     if (!this.cache || !this.cacheDir) {
       return null;
     }
@@ -303,7 +338,11 @@ class ImageCache {
    * @param synologyId - Optional Synology photo ID for consistent caching
    * @param spaceId - Optional space ID for consistent caching
    */
-  async getFilePath(imageIdentifier: string, synologyId?: number, spaceId?: number | null): Promise<string | null> {
+  async getFilePath(
+    imageIdentifier: string,
+    synologyId?: number,
+    spaceId?: number | null
+  ): Promise<string | null> {
     return this.get(imageIdentifier, synologyId, spaceId);
   }
 
@@ -336,13 +375,17 @@ class ImageCache {
       if (this.cache) {
         const currentKeys = this.cache.keys();
         if (currentKeys.length >= 1000) {
-          Log.debug(`Cache at max keys limit (${currentKeys.length}/1000), evicting old entries...`);
+          Log.debug(
+            `Cache at max keys limit (${currentKeys.length}/1000), evicting old entries...`
+          );
           // Remove oldest 100 entries to make room
           const keysToRemove = currentKeys.slice(0, 100);
           for (const oldKey of keysToRemove) {
             this.cache.del(oldKey);
           }
-          Log.debug(`Evicted ${keysToRemove.length} old cache entries, now ${this.cache.keys().length} entries remaining`);
+          Log.debug(
+            `Evicted ${keysToRemove.length} old cache entries, now ${this.cache.keys().length} entries remaining`
+          );
         }
       }
 
@@ -351,8 +394,13 @@ class ImageCache {
         this.cache.set(key, true);
       } catch (error) {
         // If still failing, try to evict more entries
-        if ((error as Error).message.includes('max keys') || (error as Error).message.includes('maxKeys')) {
-          Log.warn(`Cache still at max keys after eviction, removing more entries...`);
+        if (
+          (error as Error).message.includes('max keys') ||
+          (error as Error).message.includes('maxKeys')
+        ) {
+          Log.warn(
+            `Cache still at max keys after eviction, removing more entries...`
+          );
           const allKeys = this.cache.keys();
           const keysToRemove = allKeys.slice(0, 200); // Remove 200 more entries
           for (const oldKey of keysToRemove) {
@@ -370,7 +418,7 @@ class ImageCache {
       if (typeof imageData === 'string') {
         // If it's a base64 data URL, extract the buffer
         if (imageData.startsWith('data:')) {
-          const base64Data = imageData.split(',')[1];
+          const [, base64Data = ''] = imageData.split(',');
           buffer = Buffer.from(base64Data, 'base64');
         } else {
           // Plain base64 string
@@ -443,8 +491,8 @@ class ImageCache {
 
       // Use consistent cache key based on synologyId and spaceId if available
       const imageIdentifier = image.url || image.path;
-      const synologyId = (image as PhotoItem & { synologyId?: number }).synologyId;
-      const spaceId = (image as PhotoItem & { spaceId?: number | null }).spaceId;
+      const { synologyId } = image as PhotoItem & { synologyId?: number };
+      const { spaceId } = image as PhotoItem & { spaceId?: number | null };
       const key = this.getCacheKey(imageIdentifier, synologyId, spaceId);
       const cachedMeta = this.cache?.get(key);
 
@@ -470,7 +518,13 @@ class ImageCache {
                 } else if (imageUrl.includes('.webp')) {
                   fileExtension = '.webp';
                 }
-                await this.set(imageUrl, imageData, fileExtension, synologyId, spaceId);
+                await this.set(
+                  imageUrl,
+                  imageData,
+                  fileExtension,
+                  synologyId,
+                  spaceId
+                );
                 Log.debug(`Preloaded and cached: ${image.path}`);
               }
               resolve();
@@ -512,8 +566,13 @@ class ImageCache {
             batch.map(async (file) => {
               try {
                 // PROTECTION: Never delete photo_metadata.json (even if it somehow ends up in cache dir)
-                if (file === 'photo_metadata.json' || file.endsWith('photo_metadata.json')) {
-                  Log.debug(`Skipping photo_metadata.json in cache clear (protected file)`);
+                if (
+                  file === 'photo_metadata.json' ||
+                  file.endsWith('photo_metadata.json')
+                ) {
+                  Log.debug(
+                    `Skipping photo_metadata.json in cache clear (protected file)`
+                  );
                   return;
                 }
                 const filePath = path.join(this.cacheDir!, file);

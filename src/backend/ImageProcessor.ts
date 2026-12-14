@@ -35,10 +35,8 @@ class ImageProcessor {
     this.config = config;
     this.imageCache = imageCache;
     this.exifExtractor = new ExifExtractor();
-    // Initialize metadata file path (outside cache directory)
-    if (config.imageCachePath) {
-      this.exifExtractor.initializeMetadataFile(config.imageCachePath);
-    }
+    // F22 – always initialize metadata DB path (cache dir or module default)
+    this.exifExtractor.initializeMetadataFile(config.imageCachePath);
   }
 
   /**
