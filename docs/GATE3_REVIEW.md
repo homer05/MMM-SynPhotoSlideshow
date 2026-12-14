@@ -19,26 +19,28 @@
 
 ## Independently reproduced items – status
 
-| ID   | Priority | Status         | Notes                                                                              |
-| ---- | -------- | -------------- | ---------------------------------------------------------------------------------- |
-| IR32 | P0       | **Fixed**      | Journal replay requires matching `sourceFingerprint`                               |
-| IR33 | P0       | **Fixed**      | Cache-first `ImageProcessor.readFile` without NAS                                  |
-| IR34 | P0       | **Fixed**      | Fail journal restores retries / quarantine                                         |
-| IR35 | P0       | **Fixed**      | Account/share/instance fingerprint + data isolation; legacy flat `data/` preserved |
-| IR36 | P0       | **Fixed**      | `reconcile` preserves source/journal/diagnostics                                   |
-| IR37 | P0       | **Fixed**      | Bounded NAS recovery scheduler after failure budget                                |
-| IR38 | P0       | **Fixed**      | Empty-start catalog retry + bootstrap on first complete scan                       |
-| IR39 | P0       | **Fixed**      | Mismatched ACK/FAILED fully rejected                                               |
-| IR40 | P0       | **Fixed**      | Transition queue + persistence block                                               |
-| IR41 | P0       | **Fixed**      | Deterministic order across refresh/cycle                                           |
-| IR42 | P1       | **Partial**    | Write metrics harness (Windows); not Pi SD-card measured                           |
-| IR43 | P1       | **Fixed**      | Success log after ACK; event kinds                                                 |
-| IR44 | P0       | **Fixed**      | Initialize single-flight                                                           |
-| IR45 | P0       | **Documented** | At-least-once claims in `docs/CRASH_RECOVERY.md`                                   |
-| IR17 | P0       | **Fixed**      | Total drift + coverage mismatch → inconsistent                                     |
-| IR22 | P0       | **Fixed**      | album/tag/shared/all via `listBrowseItemPage`                                      |
-| IR30 | P0       | **Open**       | 46 known legacy failures remain (was 49; ImageListManager cleared)                 |
-| IR11 | P0       | **Open**       | Production build ↔ baseline mapping is operator-owned                             |
+| ID        | Priority | Status         | Notes                                                                              |
+| --------- | -------- | -------------- | ---------------------------------------------------------------------------------- |
+| IR32      | P0       | **Fixed**      | Journal replay requires matching `sourceFingerprint`                               |
+| IR33      | P0       | **Fixed**      | Cache-first `ImageProcessor.readFile` without NAS                                  |
+| IR34      | P0       | **Fixed**      | Fail journal restores retries / quarantine                                         |
+| IR35      | P0       | **Fixed**      | Account/share/instance fingerprint + data isolation; legacy flat `data/` preserved |
+| IR36      | P0       | **Fixed**      | `reconcile` preserves source/journal/diagnostics                                   |
+| IR37      | P0       | **Fixed**      | Bounded NAS recovery scheduler after failure budget                                |
+| IR38      | P0       | **Fixed**      | Empty-start catalog retry + bootstrap on first complete scan                       |
+| IR39      | P0       | **Fixed**      | Mismatched ACK/FAILED fully rejected                                               |
+| IR40      | P0       | **Fixed**      | Transition queue + persistence block                                               |
+| IR41      | P0       | **Fixed**      | Deterministic order across refresh/cycle                                           |
+| IR42      | P1       | **Partial**    | Write metrics harness (Windows); not Pi SD-card measured                           |
+| IR43      | P1       | **Fixed**      | Success log after ACK; event kinds                                                 |
+| IR44      | P0       | **Fixed**      | Initialize single-flight                                                           |
+| IR45      | P0       | **Documented** | At-least-once claims in `docs/CRASH_RECOVERY.md`                                   |
+| IR17      | P0       | **Fixed**      | Total drift + coverage mismatch → inconsistent                                     |
+| IR22      | P0       | **Fixed**      | album/tag/shared/all via `listBrowseItemPage`                                      |
+| IR30      | P0       | **Fixed**      | RC WP1 (`d5e3816`): known-test-failures allowlist emptied; 4 legacy suites green   |
+| IR11      | P0       | **Open**       | Production build ↔ baseline mapping is operator-owned                             |
+| IR46–IR49 | —        | **Blocked**    | Definitions missing – see [IR46_IR49_STATUS.md](IR46_IR49_STATUS.md)               |
+| IR50      | P1       | **Open**       | Deploy/rollback docs still mention unsafe `rm -rf` patterns (WP7)                  |
 
 ## Mandatory acceptance criteria
 
