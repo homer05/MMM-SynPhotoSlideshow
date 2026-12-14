@@ -1,12 +1,19 @@
 /**
  * @file SlideshowController.test.ts
- * @description Unit tests for SlideshowController
+ * @description Unit tests for SlideshowController (legacy path + control surface).
+ * Reliable-playback E2E lives in src/regression/e2e/gate3-controller.e2e.test.ts.
  */
 
-import { jest, describe, it, expect, beforeEach } from '@jest/globals';
+import {
+  jest,
+  describe,
+  it,
+  expect,
+  beforeEach,
+  afterEach
+} from '@jest/globals';
 import type { ModuleConfig } from '../types';
 
-// Mock all dependencies BEFORE importing
 jest.mock('./Logger');
 jest.mock('./ImageListManager');
 jest.mock('./TimerManager');
@@ -16,7 +23,6 @@ jest.mock('./ImageProcessor');
 jest.mock('./ImageCache');
 jest.mock('./MemoryMonitor');
 
-// Now import modules
 import SlideshowController from './SlideshowController';
 import Log from './Logger';
 import ImageListManager from './ImageListManager';
@@ -28,7 +34,6 @@ import ImageCache from './ImageCache';
 import MemoryMonitor from './MemoryMonitor';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-// Setup mocks
 const mockLog = Log as jest.Mocked<typeof Log>;
 mockLog.info = jest.fn();
 mockLog.error = jest.fn();
@@ -45,6 +50,8 @@ const mockImageListManager = {
   reset: jest.fn() as jest.MockedFunction<any>,
   resetShownImagesTracker: jest.fn() as jest.MockedFunction<any>,
   addImageToShown: jest.fn() as jest.MockedFunction<any>,
+  setCurrentBatchOffset: jest.fn() as jest.MockedFunction<any>,
+  areAllImagesShown: jest.fn(() => false) as jest.MockedFunction<any>,
   index: 0
 };
 
@@ -58,13 +65,15 @@ const mockTimerManager = {
 
 const mockSynologyManager = {
   fetchPhotos: jest.fn(async () => []),
-  getClient: jest.fn(() => null)
+  getClient: jest.fn(() => null),
+  ensureClient: jest.fn(async () => null)
 };
 
 const mockImageCache = {
   initialize: jest.fn(async () => undefined),
   preloadImages: jest.fn(),
-  evictOldFiles: jest.fn(async () => undefined)
+  evictOldFiles: jest.fn(async () => undefined),
+  getCurrentCacheSize: jest.fn(async () => 0)
 };
 
 const mockImageProcessor = {
@@ -78,11 +87,12 @@ const mockMemoryMonitor = {
 };
 
 const mockConfigLoader = ConfigLoader as jest.Mocked<typeof ConfigLoader>;
-mockConfigLoader.initialize = jest.fn(
-  (config: Partial<ModuleConfig>) => config as ModuleConfig
-);
+/** Unit tests exercise the legacy gather/getNext path (playbackStateEnabled=false). */
+mockConfigLoader.initialize = jest.fn((config: Partial<ModuleConfig>) => ({
+  playbackStateEnabled: false,
+  ...config
+})) as typeof ConfigLoader.initialize;
 
-// Mock constructors
 (ImageListManager as jest.Mock).mockImplementation(() => mockImageListManager);
 (TimerManager as jest.Mock).mockImplementation(() => mockTimerManager);
 (SynologyManager as jest.Mock).mockImplementation(() => mockSynologyManager);
@@ -96,8 +106,13 @@ describe('SlideshowController', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    jest.useRealTimers();
     mockNotificationCallback = jest.fn();
     controller = new SlideshowController(mockNotificationCallback);
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
   });
 
   describe('constructor', () => {
@@ -115,12 +130,11 @@ describe('SlideshowController', () => {
       const config: Partial<ModuleConfig> = {
         identifier: 'test-module',
         synologyUrl: 'https://synology.example.com',
-        slideshowSpeed: 5000
+        slideshowSpeed: 5000,
+        playbackStateEnabled: false
       };
 
       await controller.initialize(config);
-
-      // Wait for the setTimeout to fire (200ms + buffer)
       await new Promise<void>((resolve) => {
         setTimeout(() => resolve(), 300);
       });
@@ -132,7 +146,8 @@ describe('SlideshowController', () => {
       const config: Partial<ModuleConfig> = {
         identifier: 'test-module',
         synologyUrl: 'https://synology.example.com',
-        enableImageCache: true
+        enableImageCache: true,
+        playbackStateEnabled: false
       };
 
       await controller.initialize(config);
@@ -140,6 +155,7 @@ describe('SlideshowController', () => {
         setTimeout(() => resolve(), 300);
       });
 
+      expect(mockImageCache.initialize).toHaveBeenCalled();
       expect(mockNotificationCallback).toHaveBeenCalled();
     });
 
@@ -147,7 +163,8 @@ describe('SlideshowController', () => {
       const config: Partial<ModuleConfig> = {
         identifier: 'test-module',
         synologyUrl: 'https://synology.example.com',
-        enableMemoryMonitor: true
+        enableMemoryMonitor: true,
+        playbackStateEnabled: false
       };
 
       await controller.initialize(config);
@@ -155,6 +172,7 @@ describe('SlideshowController', () => {
         setTimeout(() => resolve(), 300);
       });
 
+      expect(mockMemoryMonitor.start).toHaveBeenCalled();
       expect(mockNotificationCallback).toHaveBeenCalled();
     });
   });
@@ -162,38 +180,40 @@ describe('SlideshowController', () => {
   describe('pause', () => {
     it('should pause the slideshow', () => {
       controller.pause();
-
-      // Should not throw any errors
-      expect(controller).toBeDefined();
+      expect(mockTimerManager.stopAllTimers).toHaveBeenCalled();
     });
   });
 
   describe('play', () => {
-    it('should resume the slideshow', () => {
+    it('should resume the slideshow', async () => {
+      const config: Partial<ModuleConfig> = {
+        identifier: 'test-module',
+        synologyUrl: 'https://synology.example.com',
+        playbackStateEnabled: false
+      };
+      await controller.initialize(config);
       controller.play();
-
-      // Should not throw any errors
-      expect(controller).toBeDefined();
+      expect(mockTimerManager.startSlideshowTimer).toHaveBeenCalled();
     });
   });
 
   describe('getPreviousImage', () => {
     it('should get the previous image', () => {
       controller.getPreviousImage();
-
-      // Should not throw any errors
       expect(controller).toBeDefined();
     });
   });
 
   describe('playVideo', () => {
-    it('should play a video file', () => {
-      const videoPath = '/path/to/video.mp4';
-
-      controller.playVideo(videoPath);
-
-      // Should not throw any errors
-      expect(controller).toBeDefined();
+    it('should reject video playback for security (F20)', () => {
+      controller.playVideo('/path/to/video.mp4');
+      expect(mockLog.warn).toHaveBeenCalledWith(
+        expect.stringContaining('playVideo disabled for security')
+      );
+      expect(mockNotificationCallback).toHaveBeenCalledWith(
+        'BACKGROUNDSLIDESHOW_PLAY',
+        null
+      );
     });
   });
 
@@ -201,7 +221,8 @@ describe('SlideshowController', () => {
     it('should call notification callback when sending notifications', async () => {
       const config: Partial<ModuleConfig> = {
         identifier: 'test-module',
-        synologyUrl: 'https://synology.example.com'
+        synologyUrl: 'https://synology.example.com',
+        playbackStateEnabled: false
       };
 
       await controller.initialize(config);
@@ -215,10 +236,12 @@ describe('SlideshowController', () => {
 
   describe('gatherImageList', () => {
     it('should send REGISTER_CONFIG notification when synologyUrl is missing', async () => {
-      const config = { identifier: 'test' } as ModuleConfig;
+      const config = {
+        identifier: 'test',
+        playbackStateEnabled: false
+      } as ModuleConfig;
       await controller.initialize(config);
 
-      // Call gatherImageList directly
       await (controller as any).gatherImageList(config, false);
 
       expect(mockNotificationCallback).toHaveBeenCalledWith(
@@ -229,7 +252,8 @@ describe('SlideshowController', () => {
     it('should gather image list and send FILELIST notification', async () => {
       const config: ModuleConfig = {
         identifier: 'test-module',
-        synologyUrl: 'https://synology.example.com'
+        synologyUrl: 'https://synology.example.com',
+        playbackStateEnabled: false
       } as ModuleConfig;
 
       (mockSynologyManager.fetchPhotos as any).mockResolvedValueOnce([
@@ -244,6 +268,7 @@ describe('SlideshowController', () => {
       await controller.initialize(config);
       await (controller as any).gatherImageList(config, false);
 
+      expect(mockImageListManager.setCurrentBatchOffset).toHaveBeenCalled();
       expect(mockNotificationCallback).toHaveBeenCalledWith(
         'BACKGROUNDSLIDESHOW_FILELIST',
         expect.objectContaining({
@@ -255,7 +280,8 @@ describe('SlideshowController', () => {
     it('should send READY notification when sendNotification is true', async () => {
       const config: ModuleConfig = {
         identifier: 'test-module',
-        synologyUrl: 'https://synology.example.com'
+        synologyUrl: 'https://synology.example.com',
+        playbackStateEnabled: false
       } as ModuleConfig;
 
       mockSynologyManager.fetchPhotos.mockResolvedValueOnce([]);
@@ -274,7 +300,8 @@ describe('SlideshowController', () => {
       const config: Partial<ModuleConfig> = {
         identifier: 'test-module',
         synologyUrl: 'https://synology.example.com',
-        enableImageCache: true
+        enableImageCache: true,
+        playbackStateEnabled: false
       };
 
       const imageList = [
@@ -286,10 +313,9 @@ describe('SlideshowController', () => {
       mockImageListManager.prepareImageList.mockReturnValueOnce(imageList);
 
       await controller.initialize(config);
-
-      // Call gatherImageList directly with the imageList setup
       await (controller as any).gatherImageList(config as ModuleConfig, false);
 
+      expect(mockImageCache.getCurrentCacheSize).toHaveBeenCalled();
       expect(mockImageCache.preloadImages).toHaveBeenCalledWith(
         imageList,
         expect.any(Function)
@@ -302,11 +328,12 @@ describe('SlideshowController', () => {
       const config: ModuleConfig = {
         identifier: 'test-module',
         synologyUrl: 'https://synology.example.com',
-        slideshowSpeed: 5000
+        slideshowSpeed: 5000,
+        playbackStateEnabled: false
       } as ModuleConfig;
 
-      mockImageListManager.isEmpty.mockReturnValueOnce(true);
-      mockSynologyManager.fetchPhotos.mockResolvedValueOnce([]);
+      mockImageListManager.isEmpty.mockReturnValue(true);
+      mockSynologyManager.fetchPhotos.mockResolvedValue([]);
 
       await controller.initialize(config);
       await (controller as any).getNextImage();
@@ -318,7 +345,8 @@ describe('SlideshowController', () => {
       const config: ModuleConfig = {
         identifier: 'test-module',
         synologyUrl: 'https://synology.example.com',
-        slideshowSpeed: 5000
+        slideshowSpeed: 5000,
+        playbackStateEnabled: false
       } as ModuleConfig;
 
       const mockImage = {
@@ -353,7 +381,8 @@ describe('SlideshowController', () => {
       const config: ModuleConfig = {
         identifier: 'test-module',
         synologyUrl: 'https://synology.example.com',
-        showAllImagesBeforeRestart: true
+        showAllImagesBeforeRestart: true,
+        playbackStateEnabled: false
       } as ModuleConfig;
 
       const mockImage = { path: '/photo1.jpg', url: null };
@@ -377,7 +406,8 @@ describe('SlideshowController', () => {
       const config: ModuleConfig = {
         identifier: 'test-module',
         synologyUrl: 'https://synology.example.com',
-        showAllImagesBeforeRestart: true
+        showAllImagesBeforeRestart: true,
+        playbackStateEnabled: false
       } as ModuleConfig;
 
       const mockImage = { path: '/photo1.jpg', url: null };
@@ -395,7 +425,8 @@ describe('SlideshowController', () => {
       await (controller as any).getNextImage();
 
       expect(mockImageListManager.addImageToShown).toHaveBeenCalledWith(
-        '/photo1.jpg'
+        '/photo1.jpg',
+        undefined
       );
     });
 
@@ -404,7 +435,8 @@ describe('SlideshowController', () => {
 
       const config: ModuleConfig = {
         identifier: 'test-module',
-        synologyUrl: 'https://synology.example.com'
+        synologyUrl: 'https://synology.example.com',
+        playbackStateEnabled: false
       } as ModuleConfig;
 
       mockImageListManager.isEmpty.mockReturnValue(true);
@@ -412,6 +444,8 @@ describe('SlideshowController', () => {
       mockImageListManager.prepareImageList.mockReturnValue([]);
 
       await controller.initialize(config);
+      // Flush the 200ms initialize setTimeout under fake timers
+      await jest.advanceTimersByTimeAsync(250);
       await (controller as any).getNextImage();
 
       expect(mockLog.warn).toHaveBeenCalledWith(
@@ -424,7 +458,8 @@ describe('SlideshowController', () => {
     it('should not schedule multiple retries', async () => {
       const config: ModuleConfig = {
         identifier: 'test-module',
-        synologyUrl: 'https://synology.example.com'
+        synologyUrl: 'https://synology.example.com',
+        playbackStateEnabled: false
       } as ModuleConfig;
 
       mockImageListManager.isEmpty.mockReturnValue(true);
@@ -433,13 +468,11 @@ describe('SlideshowController', () => {
 
       await controller.initialize(config);
 
-      // Call getNextImage twice
       await (controller as any).getNextImage();
       await (controller as any).getNextImage();
 
-      // Should only log warning once
       const warnCalls = mockLog.warn.mock.calls.filter((call: any[]) =>
-        call[0].includes('No images available')
+        String(call[0]).includes('No images available')
       );
       expect(warnCalls.length).toBe(1);
     });
@@ -447,7 +480,8 @@ describe('SlideshowController', () => {
     it('should handle null image from getNextImage', async () => {
       const config: ModuleConfig = {
         identifier: 'test-module',
-        synologyUrl: 'https://synology.example.com'
+        synologyUrl: 'https://synology.example.com',
+        playbackStateEnabled: false
       } as ModuleConfig;
 
       mockImageListManager.isEmpty.mockReturnValue(false);
@@ -460,119 +494,52 @@ describe('SlideshowController', () => {
     });
   });
 
-  describe('refreshImageList', () => {
-    it('should refresh the image list and maintain position', async () => {
-      const config: ModuleConfig = {
-        identifier: 'test-module',
-        synologyUrl: 'https://synology.example.com',
-        refreshImageListInterval: 30000
-      } as ModuleConfig;
-
-      mockImageListManager.index = 5;
-      mockImageListManager.getList.mockReturnValue(
-        new Array(10).fill({ path: '/photo.jpg' })
-      );
-      mockSynologyManager.fetchPhotos.mockResolvedValue([]);
-      mockImageListManager.prepareImageList.mockReturnValue(
-        new Array(10).fill({ path: '/photo.jpg' })
-      );
-
-      await controller.initialize(config);
-      await (controller as any).refreshImageList();
-
-      expect(mockImageListManager.index).toBe(5);
-      expect(mockLog.info).toHaveBeenCalledWith(
-        expect.stringContaining('Maintained position')
-      );
+  describe('refreshImageList (removed)', () => {
+    it('should no longer expose refreshImageList – catalog refresh is internal', () => {
+      expect((controller as any).refreshImageList).toBeUndefined();
     });
 
-    it('should reset position when current index exceeds new list length', async () => {
-      const config: ModuleConfig = {
-        identifier: 'test-module',
-        synologyUrl: 'https://synology.example.com'
-      } as ModuleConfig;
-
-      mockImageListManager.index = 15;
-      mockImageListManager.getList.mockReturnValue(
-        new Array(5).fill({ path: '/photo.jpg' })
-      );
-      mockSynologyManager.fetchPhotos.mockResolvedValue([]);
-      mockImageListManager.prepareImageList.mockReturnValue(
-        new Array(5).fill({ path: '/photo.jpg' })
-      );
-
-      await controller.initialize(config);
-      await (controller as any).refreshImageList();
-
-      expect(mockImageListManager.reset).toHaveBeenCalled();
-      expect(mockLog.info).toHaveBeenCalledWith(
-        expect.stringContaining('Reset to beginning')
-      );
-    });
-
-    it('should restart refresh timer after refreshing', async () => {
-      const config: ModuleConfig = {
-        identifier: 'test-module',
-        synologyUrl: 'https://synology.example.com',
-        refreshImageListInterval: 60000
-      } as ModuleConfig;
-
-      mockSynologyManager.fetchPhotos.mockResolvedValue([]);
-      mockImageListManager.prepareImageList.mockReturnValue([]);
-      mockImageListManager.getList.mockReturnValue([]);
-
-      await controller.initialize(config);
-
-      const initialCallCount =
-        mockTimerManager.startRefreshTimer.mock.calls.length;
-
-      await (controller as any).refreshImageList();
-
-      expect(
-        mockTimerManager.startRefreshTimer.mock.calls.length
-      ).toBeGreaterThan(initialCallCount);
-    });
-
-    it('should handle refresh when config is null', async () => {
-      await (controller as any).refreshImageList();
-
-      // Should return early without error
-      expect(mockSynologyManager.fetchPhotos).not.toHaveBeenCalled();
+    it('should expose getDiagnosticsSnapshot instead of legacy refresh API', () => {
+      expect(typeof controller.getDiagnosticsSnapshot).toBe('function');
+      expect(controller.getDiagnosticsSnapshot()).toBeNull();
     });
   });
 
   describe('pause and play', () => {
     it('should stop all timers when paused', () => {
       controller.pause();
-
       expect(mockTimerManager.stopAllTimers).toHaveBeenCalled();
     });
 
-    it('should start timers when playing', async () => {
+    it('should start slideshow timer when playing', async () => {
       const config: ModuleConfig = {
         identifier: 'test-module',
         synologyUrl: 'https://synology.example.com',
         slideshowSpeed: 8000,
-        refreshImageListInterval: 120000
+        playbackStateEnabled: false
       } as ModuleConfig;
 
       await controller.initialize(config);
       controller.play();
 
-      expect(mockTimerManager.startSlideshowTimer).toHaveBeenCalled();
-      expect(mockTimerManager.startRefreshTimer).toHaveBeenCalled();
+      expect(mockTimerManager.startSlideshowTimer).toHaveBeenCalledWith(
+        expect.any(Function),
+        8000
+      );
+      // refreshImageListInterval timer removed with refreshImageList
+      expect(mockTimerManager.startRefreshTimer).not.toHaveBeenCalled();
     });
 
     it('should use default intervals when config values not provided', async () => {
       const config: ModuleConfig = {
         identifier: 'test-module',
-        synologyUrl: 'https://synology.example.com'
+        synologyUrl: 'https://synology.example.com',
+        playbackStateEnabled: false
       } as ModuleConfig;
 
       await controller.initialize(config);
       controller.play();
 
-      // Should use defaults: slideshowSpeed=10000, refreshImageListInterval=3600000
       expect(mockTimerManager.startSlideshowTimer).toHaveBeenCalledWith(
         expect.any(Function),
         10000
@@ -586,12 +553,12 @@ describe('SlideshowController', () => {
         identifier: 'test-module',
         synologyUrl: 'https://synology.example.com',
         enableMemoryMonitor: true,
-        enableImageCache: true
+        enableImageCache: true,
+        playbackStateEnabled: false
       };
 
       await controller.initialize(config);
 
-      // Get the cleanup callback that was registered
       const [[cleanupCallback]] = mockMemoryMonitor.onCleanupNeeded.mock.calls;
       (cleanupCallback as () => void)();
 
@@ -604,17 +571,16 @@ describe('SlideshowController', () => {
         identifier: 'test-module',
         synologyUrl: 'https://synology.example.com',
         enableMemoryMonitor: true,
-        enableImageCache: false
+        enableImageCache: false,
+        playbackStateEnabled: false
       };
 
       await controller.initialize(config);
 
-      // Get the cleanup callback
       const [[cleanupCallback]] = mockMemoryMonitor.onCleanupNeeded.mock.calls;
       (cleanupCallback as () => void)();
 
       expect(mockLog.info).toHaveBeenCalledWith('Running memory cleanup');
-      // Should not crash even though imageCache is null
     });
   });
 
@@ -622,7 +588,8 @@ describe('SlideshowController', () => {
     it('should handle complete initialization and control workflow', async () => {
       const config: Partial<ModuleConfig> = {
         identifier: 'test-module',
-        synologyUrl: 'https://synology.example.com'
+        synologyUrl: 'https://synology.example.com',
+        playbackStateEnabled: false
       };
 
       await controller.initialize(config);
@@ -634,6 +601,8 @@ describe('SlideshowController', () => {
       controller.play();
 
       expect(mockNotificationCallback).toHaveBeenCalled();
+      expect(mockTimerManager.stopAllTimers).toHaveBeenCalled();
+      expect(mockTimerManager.startSlideshowTimer).toHaveBeenCalled();
     });
   });
 });

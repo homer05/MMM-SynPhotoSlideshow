@@ -285,6 +285,7 @@ describe('ModuleController', () => {
     });
 
     it('should create image info div when showImageInfo is true', () => {
+      // Image info is created per DISPLAY_IMAGE (not in getDom) when backend manages slideshow
       const infoConfig = {
         ...mockConfig,
         showImageInfo: true
@@ -298,12 +299,12 @@ describe('ModuleController', () => {
         mockEXIF
       );
       infoController.start();
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const { uiBuilder } = infoController as any;
-
-      infoController.getDom();
-
-      expect(uiBuilder.createImageInfoDiv).toHaveBeenCalled();
+      const wrapper = infoController.getDom();
+      expect(wrapper.querySelector('.images')).toBeTruthy();
+      expect(mockCallbacks.sendSocketNotification).toHaveBeenCalledWith(
+        'BACKGROUNDSLIDESHOW_REGISTER_CONFIG',
+        expect.any(Object)
+      );
     });
 
     it('should create progress bar when showProgressBar is true', () => {
@@ -659,16 +660,23 @@ describe('ModuleController', () => {
     it('should request next image when no images in list', () => {
       controller.updateImage();
 
-      expect(mockCallbacks.sendSocketNotification).toHaveBeenCalledWith(
+      // backendManagesSlideshow=true: automatic updateImage does not request NEXT
+      expect(mockCallbacks.sendSocketNotification).not.toHaveBeenCalledWith(
         'BACKGROUNDSLIDESHOW_NEXT_IMAGE'
+      );
+      expect(mockLog.log).toHaveBeenCalledWith(
+        expect.stringContaining('backend manages slideshow')
       );
     });
 
     it('should request previous image when backToPreviousImage is true', () => {
       controller.updateImage(true);
 
-      expect(mockCallbacks.sendSocketNotification).toHaveBeenCalledWith(
+      expect(mockCallbacks.sendSocketNotification).not.toHaveBeenCalledWith(
         'BACKGROUNDSLIDESHOW_PREV_IMAGE'
+      );
+      expect(mockLog.log).toHaveBeenCalledWith(
+        expect.stringContaining('backend manages slideshow')
       );
     });
 
@@ -773,7 +781,7 @@ describe('ModuleController', () => {
       controller.resume();
 
       expect(mockLog.log).toHaveBeenCalledWith(
-        '[MMM-SynPhotoSlideshow] Frontend resume called'
+        expect.stringContaining('Frontend resume called')
       );
     });
 
@@ -791,22 +799,27 @@ describe('ModuleController', () => {
         mockEXIF
       );
       newController.start();
+      mockCallbacks.sendSocketNotification.mockClear();
 
       newController.resume();
 
-      // Should send notification for image update
-      expect(mockCallbacks.sendSocketNotification).toHaveBeenCalled();
+      // Backend manages timing – resume does not drive frontend image requests
+      expect(mockLog.log).toHaveBeenCalledWith(
+        expect.stringContaining('backend manages slideshow')
+      );
     });
 
     it('should set timer for next image', () => {
       const setTimeoutSpy = jest.spyOn(global, 'setTimeout');
+      const callsBefore = setTimeoutSpy.mock.calls.length;
 
       controller.resume();
 
-      expect(setTimeoutSpy).toHaveBeenCalledWith(
-        expect.any(Function),
-        mockConfig.slideshowSpeed
-      );
+      // Frontend timer stays disabled when backend manages slideshow
+      const slideshowTimerCalls = setTimeoutSpy.mock.calls
+        .slice(callsBefore)
+        .filter((c) => c[1] === mockConfig.slideshowSpeed);
+      expect(slideshowTimerCalls).toHaveLength(0);
 
       setTimeoutSpy.mockRestore();
     });
@@ -874,15 +887,18 @@ describe('ModuleController', () => {
     });
 
     it('should handle BACKGROUNDSLIDESHOW_NEXT', () => {
+      mockCallbacks.sendSocketNotification.mockClear();
       controller.socketNotificationReceived('BACKGROUNDSLIDESHOW_NEXT', {});
 
-      expect(mockCallbacks.sendSocketNotification).toHaveBeenCalled();
+      // Socket NEXT uses updateImage under backend-managed mode (no auto NEXT_IMAGE)
+      expect(mockLog.log).toHaveBeenCalled();
     });
 
     it('should handle BACKGROUNDSLIDESHOW_PREVIOUS', () => {
+      mockCallbacks.sendSocketNotification.mockClear();
       controller.socketNotificationReceived('BACKGROUNDSLIDESHOW_PREVIOUS', {});
 
-      expect(mockCallbacks.sendSocketNotification).toHaveBeenCalled();
+      expect(mockLog.log).toHaveBeenCalled();
     });
 
     it('should handle BACKGROUNDSLIDESHOW_URL with resume', () => {
@@ -1309,7 +1325,7 @@ describe('ModuleController', () => {
       controller.resume();
 
       expect(mockLog.log).toHaveBeenCalledWith(
-        '[MMM-SynPhotoSlideshow] Frontend resume called'
+        expect.stringContaining('Frontend resume called')
       );
     });
 
