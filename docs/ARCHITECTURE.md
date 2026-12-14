@@ -83,7 +83,11 @@ interface PlaybackState {
 | `PLAYBACK_ACK_TIMEOUT`         | 30000           |                                                                                 |
 | `DATA_DIR`                     | `<module>/data` |                                                                                 |
 
-`SYNOLOGY_MAX_PHOTOS` keeps its current fork meaning (API request size), never becomes a catalog hard cap silently. `SHOW_ALL_IMAGES_BEFORE_RESTART=false` stays “no cycle guarantee”.
+`SYNOLOGY_MAX_PHOTOS` keeps its current fork meaning (API request size), never becomes a catalog hard cap silently.
+
+`SHOW_ALL_IMAGES_BEFORE_RESTART=false` (legacy ImageListManager path) means there is **no** guarantee that every photo is shown before the list restarts; the module may reshuffle or reload without completing a full pass. On the reliable-playback path, cycle completion is enforced by the PlaybackEngine instead; this flag does not disable that cycle bag.
+
+`RANDOMIZE_IMAGE_ORDER=false` (IR41) keeps ascending `synologyId` order across start, restore, catalog refresh/reconcile, and cycle transitions (not only first initialization).
 
 ## Ownership
 

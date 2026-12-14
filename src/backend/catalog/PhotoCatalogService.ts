@@ -27,9 +27,11 @@ export interface CatalogSource {
     | 'person_id'
     | 'concept_id'
     | 'geocoding_id'
-    | 'tag_id'
+    | 'general_tag_id'
     | 'album_id'
     | 'none';
+  /** Shared / team space id when required (tags) */
+  spaceId?: number;
 }
 
 export interface CatalogScanOptions {
@@ -152,7 +154,10 @@ export default class PhotoCatalogService {
   async scanWithClient(
     synologyUrl: string,
     sources: CatalogSource[],
-    client: Pick<SynologyPhotosClient, 'listPersonalSpacePage'>,
+    client: Pick<
+      SynologyPhotosClient,
+      'listBrowseItemPage' | 'listPersonalSpacePage'
+    >,
     options?: Partial<CatalogScanOptions>
   ): Promise<ScanResult> {
     const sourceNs = sourceNamespace(synologyUrl);
@@ -160,6 +165,9 @@ export default class PhotoCatalogService {
       sourceNs,
       sources,
       (source, offset, limit) => {
+        if (typeof client.listBrowseItemPage === 'function') {
+          return client.listBrowseItemPage(source, offset, limit, sourceNs);
+        }
         if (
           source.paramName !== 'person_id' &&
           source.paramName !== 'concept_id' &&
@@ -183,7 +191,7 @@ export default class PhotoCatalogService {
     );
   }
 
-  // eslint-disable-next-line max-lines-per-function -- paging + IR16/IR17 checks kept together
+  // eslint-disable-next-line max-lines-per-function, complexity -- paging + IR16/IR17 checks kept together
   private async scanOnce(
     sourceNs: string,
     sources: CatalogSource[],
@@ -223,6 +231,8 @@ export default class PhotoCatalogService {
       const seenPageSignatures = new Set<string>();
       /** Ids already returned by this source (detect shifting albums / F19) */
       const seenSourceIds = new Set<number>();
+      /** IR17 – first observed API total; drift between pages ⇒ inconsistent */
+      let baselineReportedTotal: number | undefined;
 
       for (;;) {
         if (opts.catalogLimit > 0 && byKey.size >= opts.catalogLimit) break;
@@ -264,6 +274,20 @@ export default class PhotoCatalogService {
         }
 
         if (outcome.kind === 'end' || outcome.rawCount === 0) {
+          // IR17 – end coverage: unique raw ids must match last known total
+          if (
+            typeof baselineReportedTotal === 'number' &&
+            seenSourceIds.size !== baselineReportedTotal
+          ) {
+            return {
+              status: 'inconsistent',
+              entries: [...byKey.values()],
+              stats: [...stats, sourceStat],
+              fingerprint: fingerprintOf([...byKey.keys()]),
+              scannedAt,
+              reason: `coverage-mismatch ${sourceStat.source} seen=${seenSourceIds.size} total=${baselineReportedTotal}`
+            };
+          }
           break;
         }
 
@@ -301,20 +325,30 @@ export default class PhotoCatalogService {
         }
         for (const id of rawIds) seenSourceIds.add(id);
 
-        // IR17: if API reports a total and our unique raw ids already exceed it,
-        // the album shifted during pagination.
-        if (
-          typeof outcome.reportedTotal === 'number' &&
-          seenSourceIds.size > outcome.reportedTotal
-        ) {
-          return {
-            status: 'inconsistent',
-            entries: [...byKey.values()],
-            stats: [...stats, sourceStat],
-            fingerprint: fingerprintOf([...byKey.keys()]),
-            scannedAt,
-            reason: `total-drift ${sourceStat.source} seen=${seenSourceIds.size} total=${outcome.reportedTotal}`
-          };
+        // IR17: reported total must be stable across pages; size must not exceed it.
+        if (typeof outcome.reportedTotal === 'number') {
+          if (baselineReportedTotal === undefined) {
+            baselineReportedTotal = outcome.reportedTotal;
+          } else if (outcome.reportedTotal !== baselineReportedTotal) {
+            return {
+              status: 'inconsistent',
+              entries: [...byKey.values()],
+              stats: [...stats, sourceStat],
+              fingerprint: fingerprintOf([...byKey.keys()]),
+              scannedAt,
+              reason: `total-changed ${sourceStat.source} was=${baselineReportedTotal} now=${outcome.reportedTotal} offset=${offset}`
+            };
+          }
+          if (seenSourceIds.size > outcome.reportedTotal) {
+            return {
+              status: 'inconsistent',
+              entries: [...byKey.values()],
+              stats: [...stats, sourceStat],
+              fingerprint: fingerprintOf([...byKey.keys()]),
+              scannedAt,
+              reason: `total-drift ${sourceStat.source} seen=${seenSourceIds.size} total=${outcome.reportedTotal}`
+            };
+          }
         }
 
         for (const item of outcome.items) {

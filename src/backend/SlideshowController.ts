@@ -214,10 +214,11 @@ export default class SlideshowController {
   }
 
   /**
-   * Gate 2 reliable path: full catalog scan + shuffle bag + ACK-gated display.
+   * Gate 2/3 reliable path sources. Prefer client.resolveCatalogSources (IR22)
+   * so album/tag/share/all participate with legacy filter priority.
    */
   private buildCatalogSources(config: ModuleConfig): CatalogSource[] {
-    const sources: CatalogSource[] = [
+    return [
       ...(config.synologyPersonIds || []).map(
         (id): CatalogSource => ({
           kind: 'person',
@@ -240,9 +241,16 @@ export default class SlideshowController {
         })
       )
     ];
-    // IR22: album / tag / share modes are not yet on the typed PageOutcome path.
-    // When only those are configured, refuse a silent empty catalog.
-    return sources;
+  }
+
+  private async resolveCatalogSources(
+    config: ModuleConfig
+  ): Promise<CatalogSource[]> {
+    const client = this.synologyManager.getClient();
+    if (client && typeof client.resolveCatalogSources === 'function') {
+      return client.resolveCatalogSources();
+    }
+    return this.buildCatalogSources(config);
   }
 
   private async startReliablePlayback(config: ModuleConfig): Promise<void> {
@@ -259,9 +267,8 @@ export default class SlideshowController {
     );
     this.catalogService.setSourceFingerprint(this.sourceFingerprint);
     this.playbackEngine = new PlaybackEngine({
-      // IR26: explicit sequential order when randomize is false (not a fixed RNG)
-      rng: undefined
-      // shuffle still used unless we pass ordered keys – handled below
+      // IR26/IR41: deterministic synologyId order when randomize is false
+      deterministicOrder: config.randomizeImageOrder === false
     });
 
     migrateLegacyTrackers(
@@ -277,15 +284,6 @@ export default class SlideshowController {
       { importLegacy: false }
     );
 
-    const sources = this.buildCatalogSources(config);
-    const hasLegacyOnlyFilters =
-      sources.length === 0 &&
-      Boolean(
-        config.synologyAlbumName ||
-          (config.synologyTagNames && config.synologyTagNames.length > 0) ||
-          config.synologyShareToken
-      );
-
     const client = await this.synologyManager.ensureClient(config);
     const pageSize = config.synologyPageSize || config.synologyMaxPhotos || 500;
     const catalogLimit = config.synologyCatalogLimit ?? 0;
@@ -293,32 +291,29 @@ export default class SlideshowController {
     // IR35 – offline catalog only when source identity matches
     let snapshot = await this.catalogService.loadActive(this.sourceFingerprint);
 
-    if (client && sources.length > 0) {
-      const scan = await this.catalogService.scanWithClient(
-        config.synologyUrl,
-        sources,
-        client,
-        { pageSize, catalogLimit }
-      );
-      snapshot = this.catalogService.getActive() ?? snapshot;
-      if (scan.status !== 'complete') {
-        Log.warn(
-          `Catalog scan ${scan.status}; using last valid catalog if any`
+    if (client) {
+      const sources = await this.resolveCatalogSources(config);
+      if (sources.length > 0) {
+        const scan = await this.catalogService.scanWithClient(
+          config.synologyUrl,
+          sources,
+          client,
+          { pageSize, catalogLimit }
         );
+        snapshot = this.catalogService.getActive() ?? snapshot;
+        if (scan.status !== 'complete') {
+          Log.warn(
+            `Catalog scan ${scan.status}; using last valid catalog if any`
+          );
+        }
+      } else {
+        Log.warn('IR22: no resolvable catalog sources for current config');
       }
-    } else if (!client) {
+    } else {
       // IR20: offline startup – keep persisted catalog + playback state
       Log.warn(
         'Synology unavailable at start – attempting offline catalog restore'
       );
-    } else if (hasLegacyOnlyFilters) {
-      Log.error(
-        'IR22: album/tag/share filters are not yet supported on the reliable catalog path; refusing empty catalog'
-      );
-      this.notificationCallback('BACKGROUNDSLIDESHOW_READY', {
-        identifier: config.identifier
-      });
-      return;
     }
 
     if (!snapshot || snapshot.entries.length === 0) {
@@ -427,9 +422,6 @@ export default class SlideshowController {
         Log.debug('Catalog refresh deferred – display in flight');
         return;
       }
-      const sources = this.buildCatalogSources(config);
-      if (sources.length === 0) return;
-
       this.catalogScanInFlight = true;
       try {
         const client = await this.synologyManager.ensureClient(config);
@@ -437,6 +429,8 @@ export default class SlideshowController {
           Log.warn('Catalog refresh skipped – Synology unavailable');
           return;
         }
+        const sources = await this.resolveCatalogSources(config);
+        if (sources.length === 0) return;
         const pageSize =
           config.synologyPageSize || config.synologyMaxPhotos || 500;
         const before = this.catalogService.getActive()?.fingerprint;

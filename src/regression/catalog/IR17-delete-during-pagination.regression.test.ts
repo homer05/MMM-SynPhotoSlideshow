@@ -5,9 +5,10 @@
  * Synology does not provide a consistent snapshot; we detect overlapping raw
  * ids as inconsistent and keep the last valid catalog.
  *
- * Limitation (documented): without overlap or a reported total, silent skips
- * (e.g. 1,2 then 4,5,6 after deleting 1) cannot always be detected. Empty page
- * alone does not prove completeness.
+ * With reportedTotal, total changes between pages and end coverage mismatches
+ * are marked inconsistent (see IR17-total-drift-delete). Without a reported
+ * total and without raw-id overlap, Synology’s lack of snapshot isolation can
+ * still hide silent skips – documented API limit; controlled rescan retries apply.
  */
 
 import PhotoCatalogService, {

@@ -100,6 +100,9 @@ export default class PlaybackEngine {
 
   private readonly historyLimit: number;
 
+  /** IR41 – when true, pending follows ascending synologyId (not shuffle) */
+  private readonly deterministicOrder: boolean;
+
   private catalog = new Map<PhotoKey, CatalogEntry>();
 
   private state: PlaybackState = emptyState('');
@@ -109,11 +112,32 @@ export default class PlaybackEngine {
       rng?: Rng;
       maxRetries?: number;
       historyLimit?: number;
+      deterministicOrder?: boolean;
     } = {}
   ) {
     this.rng = options.rng ?? defaultRng;
     this.maxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES;
     this.historyLimit = options.historyLimit ?? DEFAULT_HISTORY_LIMIT;
+    this.deterministicOrder = options.deterministicOrder === true;
+  }
+
+  /** Order catalog keys for a new bag (IR26 / IR41). */
+  private orderKeys(keys: PhotoKey[]): PhotoKey[] {
+    if (!this.deterministicOrder) {
+      return shuffleKeys(keys, this.rng);
+    }
+    return [...keys].sort((a, b) => {
+      const ea = this.catalog.get(a);
+      const eb = this.catalog.get(b);
+      const ida = ea?.synologyId ?? 0;
+      const idb = eb?.synologyId ?? 0;
+      if (ida !== idb) return ida - idb;
+      // Tie-breaker: space then key string
+      const sa = ea?.spaceId ?? 0;
+      const sb = eb?.spaceId ?? 0;
+      if (sa !== sb) return sa - sb;
+      return a.localeCompare(b);
+    });
   }
 
   getState(): PlaybackState {
@@ -141,10 +165,7 @@ export default class PlaybackEngine {
    */
   startNewCycle(snapshot: CatalogSnapshot): PlaybackState {
     this.catalog = new Map(snapshot.entries.map((e) => [e.key, e]));
-    const pending = shuffleKeys(
-      snapshot.entries.map((e) => e.key),
-      this.rng
-    );
+    const pending = this.orderKeys(snapshot.entries.map((e) => e.key));
     this.state = {
       ...emptyState(snapshot.fingerprint, 1),
       pending
@@ -202,25 +223,30 @@ export default class PlaybackEngine {
         (k) => !displayedSet.has(k) && !pendingSet.has(k) && !quarantined[k]
       );
 
-    for (const key of newcomers) {
-      const insertAt =
-        this.state.inFlight && pending.length > 0
-          ? 1 + Math.floor(this.rng() * pending.length)
-          : Math.floor(this.rng() * (pending.length + 1));
-      pending = [
-        ...pending.slice(0, insertAt),
-        key,
-        ...pending.slice(insertAt)
-      ];
+    if (this.deterministicOrder) {
+      // IR41 – append newcomers in stable synologyId order at end of pending
+      pending = [...pending, ...this.orderKeys(newcomers)];
+    } else {
+      for (const key of newcomers) {
+        const insertAt =
+          this.state.inFlight && pending.length > 0
+            ? 1 + Math.floor(this.rng() * pending.length)
+            : Math.floor(this.rng() * (pending.length + 1));
+        pending = [
+          ...pending.slice(0, insertAt),
+          key,
+          ...pending.slice(insertAt)
+        ];
+      }
     }
 
-    // Brand-new fingerprint with empty prior → full shuffle
+    // Brand-new fingerprint with empty prior → full reorder
     if (
       current.fingerprint !== snapshot.fingerprint &&
       displayed.length === 0 &&
       Object.keys(quarantined).length === 0
     ) {
-      pending = shuffleKeys([...catalogKeys], this.rng);
+      pending = this.orderKeys([...catalogKeys]);
     }
 
     // IR36 – preserve source/journal/diagnostics; only catalog-derived fields change
@@ -353,9 +379,14 @@ export default class PlaybackEngine {
     const previousLast =
       this.state.history[this.state.history.length - 1] ??
       this.state.lastDisplayed;
-    const pending = shuffleKeys([...this.catalog.keys()], this.rng);
-    // IR27 – avoid last-of-cycle === first-of-next when ≥2 photos
-    if (previousLast && pending.length >= 2 && pending[0] === previousLast) {
+    const pending = this.orderKeys([...this.catalog.keys()]);
+    // IR27 – avoid last-of-cycle === first-of-next when ≥2 photos (shuffle only)
+    if (
+      !this.deterministicOrder &&
+      previousLast &&
+      pending.length >= 2 &&
+      pending[0] === previousLast
+    ) {
       const swapWith = 1 + Math.floor(this.rng() * (pending.length - 1));
       [pending[0], pending[swapWith]] = [pending[swapWith], pending[0]];
     }

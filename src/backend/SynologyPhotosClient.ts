@@ -433,7 +433,7 @@ class SynologyPhotosClient {
   }
 
   /**
-   * Typed single-page fetch for the PhotoCatalogService (Gate 2).
+   * Typed single-page fetch for the PhotoCatalogService (Gate 2 / IR22).
    * Advances must use `rawCount`. Error 120 is reported as reason `param`
    * so the catalog service can shrink the page size at the same offset.
    * Does not embed session ids into CatalogEntry.
@@ -445,26 +445,59 @@ class SynologyPhotosClient {
     limit: number,
     sourceNs: string
   ): Promise<PageOutcome> {
-    if (!this.sid && !this.useSharedAlbum) {
+    let kind: 'person' | 'concept' | 'geocoding' = 'geocoding';
+    if (paramName === 'person_id') kind = 'person';
+    else if (paramName === 'concept_id') kind = 'concept';
+    return this.listBrowseItemPage(
+      { kind, id: albumId, paramName },
+      offset,
+      limit,
+      sourceNs
+    );
+  }
+
+  /**
+   * IR22 – paginated browse for person/concept/geo/tag/album/shared/all.
+   */
+  async listBrowseItemPage(
+    source: {
+      kind: string;
+      id: number;
+      paramName: string;
+      spaceId?: number;
+    },
+    offset: number,
+    limit: number,
+    sourceNs: string
+  ): Promise<PageOutcome> {
+    const sharedMode = this.useSharedAlbum || source.kind === 'shared';
+    if (!this.sid && !sharedMode) {
       return { kind: 'error', reason: 'auth', message: 'not authenticated' };
     }
 
     try {
+      const spaceId = source.spaceId ?? (sharedMode ? 1 : 0);
+      const api =
+        spaceId === 1 ? 'SYNO.FotoTeam.Browse.Item' : 'SYNO.Foto.Browse.Item';
       const params: Record<string, unknown> = {
-        api: 'SYNO.Foto.Browse.Item',
+        api,
         version: '1',
         method: 'list',
         offset,
         limit,
-        space_id: 0,
         additional:
           '["thumbnail","resolution","orientation","video_convert","video_meta","provider_user_id"]'
       };
-      params[paramName] = albumId;
-      if (this.useSharedAlbum) {
+      if (source.paramName !== 'none') {
+        params[source.paramName] = source.id;
+      }
+      if (sharedMode) {
         params.passphrase = this.shareToken;
       } else {
         params._sid = this.sid;
+        if (spaceId === 0) {
+          params.space_id = 0;
+        }
       }
 
       const response = await axios.get(`${this.baseUrl}${this.photosApiPath}`, {
@@ -485,7 +518,6 @@ class SynologyPhotosClient {
             skipped += 1;
             continue;
           }
-          const spaceId = 0;
           items.push({
             key: makePhotoKey(sourceNs, spaceId, photo.id),
             synologyId: photo.id,
@@ -496,7 +528,7 @@ class SynologyPhotosClient {
               ? photo.indexed_time * 1000
               : undefined,
             thumbCacheKey: photo.additional?.thumbnail?.cache_key,
-            sources: [`${paramName}:${albumId}`]
+            sources: [`${source.kind}:${source.id}`]
           });
         }
         const reportedTotal =
@@ -541,6 +573,93 @@ class SynologyPhotosClient {
         message: (error as Error).message
       };
     }
+  }
+
+  /**
+   * IR22 – resolve catalog sources with legacy filter priority:
+   * persons/concepts/geocoding > tags > shared album > regular albums > all photos.
+   */
+  async resolveCatalogSources(): Promise<
+    Array<{
+      kind:
+        | 'person'
+        | 'concept'
+        | 'geocoding'
+        | 'tag'
+        | 'album'
+        | 'shared'
+        | 'all';
+      id: number;
+      paramName:
+        | 'person_id'
+        | 'concept_id'
+        | 'geocoding_id'
+        | 'general_tag_id'
+        | 'album_id'
+        | 'none';
+      spaceId?: number;
+    }>
+  > {
+    const persons = (this.personIds || []).map((id) => ({
+      kind: 'person' as const,
+      id,
+      paramName: 'person_id' as const
+    }));
+    const concepts = (this.conceptIds || []).map((id) => ({
+      kind: 'concept' as const,
+      id,
+      paramName: 'concept_id' as const
+    }));
+    const geos = (this.geocodingIds || []).map((id) => ({
+      kind: 'geocoding' as const,
+      id,
+      paramName: 'geocoding_id' as const
+    }));
+    if (persons.length + concepts.length + geos.length > 0) {
+      return [...persons, ...concepts, ...geos];
+    }
+
+    if (this.tagNames && this.tagNames.length > 0) {
+      await this.findTags();
+      const tagSources: Array<{
+        kind: 'tag';
+        id: number;
+        paramName: 'general_tag_id';
+        spaceId?: number;
+      }> = [];
+      for (const [spaceKey, ids] of Object.entries(this.tagIds)) {
+        const spaceId =
+          spaceKey === 'shared' ? 1 : Number.parseInt(spaceKey, 10);
+        for (const id of ids) {
+          tagSources.push({
+            kind: 'tag',
+            id,
+            paramName: 'general_tag_id',
+            spaceId: Number.isFinite(spaceId) ? spaceId : 0
+          });
+        }
+      }
+      if (tagSources.length > 0) return tagSources;
+    }
+
+    if (this.useSharedAlbum) {
+      return [{ kind: 'shared', id: 0, paramName: 'none' }];
+    }
+
+    if (this.albumName) {
+      const found = await this.findAlbum();
+      if (found && this.folderIds.length > 0) {
+        return this.folderIds.map((id) => ({
+          kind: 'album' as const,
+          id,
+          paramName: 'album_id' as const
+        }));
+      }
+      return [];
+    }
+
+    // No filters: all personal-space photos (IR22)
+    return [{ kind: 'all', id: 0, paramName: 'none' }];
   }
 
   /**
