@@ -24,6 +24,7 @@ import CatalogStore from './catalog/CatalogStore';
 import PlaybackEngine from './playback/PlaybackEngine';
 import PlaybackStateStore from './playback/PlaybackStateStore';
 import { migrateLegacyTrackers } from './playback/LegacyTrackerMigration';
+import { computeSourceFingerprint } from './playback/sourceFingerprint';
 import type { DisplayAck, DisplayFailed, PhotoKey } from './playback/types';
 import {
   computeBackoffMs,
@@ -96,6 +97,12 @@ export default class SlideshowController {
 
   private memoryMonitorStarted = false;
 
+  private catalogRefreshTimer: NodeJS.Timeout | null = null;
+
+  private catalogScanInFlight = false;
+
+  private sourceFingerprint = '';
+
   constructor(notificationCallback: NotificationCallback) {
     this.notificationCallback = notificationCallback;
     this.imageListManager = new ImageListManager();
@@ -160,34 +167,7 @@ export default class SlideshowController {
   /**
    * Gate 2 reliable path: full catalog scan + shuffle bag + ACK-gated display.
    */
-  private async startReliablePlayback(config: ModuleConfig): Promise<void> {
-    this.playbackStore = new PlaybackStateStore(undefined, config.dataDir);
-    this.catalogService = new PhotoCatalogService(
-      new CatalogStore(undefined, config.dataDir)
-    );
-    this.playbackEngine = new PlaybackEngine({
-      rng: config.randomizeImageOrder === false ? () => 0 : undefined
-    });
-
-    migrateLegacyTrackers(
-      this.playbackStore,
-      {
-        schemaVersion: 1,
-        fingerprint: '',
-        scannedAt: 0,
-        sourceNs: '',
-        entries: [],
-        stats: []
-      },
-      { importLegacy: false }
-    );
-
-    const client = await this.synologyManager.ensureClient(config);
-    if (!client) {
-      Log.error('Reliable playback: Synology client unavailable');
-      return;
-    }
-
+  private buildCatalogSources(config: ModuleConfig): CatalogSource[] {
     const sources: CatalogSource[] = [
       ...(config.synologyPersonIds || []).map(
         (id): CatalogSource => ({
@@ -211,36 +191,86 @@ export default class SlideshowController {
         })
       )
     ];
+    // IR22: album / tag / share modes are not yet on the typed PageOutcome path.
+    // When only those are configured, refuse a silent empty catalog.
+    return sources;
+  }
 
+  private async startReliablePlayback(config: ModuleConfig): Promise<void> {
+    this.playbackStore = new PlaybackStateStore(undefined, config.dataDir);
+    this.catalogService = new PhotoCatalogService(
+      new CatalogStore(undefined, config.dataDir)
+    );
+    this.sourceFingerprint = computeSourceFingerprint(config);
+    this.playbackEngine = new PlaybackEngine({
+      // IR26: explicit sequential order when randomize is false (not a fixed RNG)
+      rng: undefined
+      // shuffle still used unless we pass ordered keys – handled below
+    });
+
+    migrateLegacyTrackers(
+      this.playbackStore,
+      {
+        schemaVersion: 1,
+        fingerprint: '',
+        scannedAt: 0,
+        sourceNs: '',
+        entries: [],
+        stats: []
+      },
+      { importLegacy: false }
+    );
+
+    const sources = this.buildCatalogSources(config);
+    const hasLegacyOnlyFilters =
+      sources.length === 0 &&
+      Boolean(config.synologyAlbumName ||
+        (config.synologyTagNames && config.synologyTagNames.length > 0) ||
+        config.synologyShareToken);
+
+    const client = await this.synologyManager.ensureClient(config);
     const pageSize = config.synologyPageSize || config.synologyMaxPhotos || 500;
     const catalogLimit = config.synologyCatalogLimit ?? 0;
 
-    const scan = await this.catalogService.scanWithClient(
-      config.synologyUrl,
-      sources,
-      client,
-      { pageSize, catalogLimit }
-    );
+    let snapshot = await this.catalogService.loadActive();
 
-    let snapshot = this.catalogService.getActive();
-    if (!snapshot) {
-      snapshot = await this.catalogService.loadActive();
-    }
-    if (!snapshot || snapshot.entries.length === 0) {
+    if (client && sources.length > 0) {
+      const scan = await this.catalogService.scanWithClient(
+        config.synologyUrl,
+        sources,
+        client,
+        { pageSize, catalogLimit }
+      );
+      snapshot = this.catalogService.getActive() ?? snapshot;
       if (scan.status !== 'complete') {
         Log.warn(
-          `Catalog scan ${scan.status}; no usable catalog yet – will retry`
+          `Catalog scan ${scan.status}; using last valid catalog if any`
         );
-      } else {
-        Log.warn('Catalog is empty');
       }
+    } else if (!client) {
+      // IR20: offline startup – keep persisted catalog + playback state
+      Log.warn(
+        'Synology unavailable at start – attempting offline catalog restore'
+      );
+    } else if (hasLegacyOnlyFilters) {
+      Log.error(
+        'IR22: album/tag/share filters are not yet supported on the reliable catalog path; refusing empty catalog'
+      );
       this.notificationCallback('BACKGROUNDSLIDESHOW_READY', {
         identifier: config.identifier
       });
       return;
     }
 
-    // FILELIST: counts only – no URLs / session ids (F13)
+    if (!snapshot || snapshot.entries.length === 0) {
+      Log.warn('No usable catalog (online or offline)');
+      this.notificationCallback('BACKGROUNDSLIDESHOW_READY', {
+        identifier: config.identifier
+      });
+      this.scheduleCatalogRefresh(config);
+      return;
+    }
+
     this.notificationCallback('BACKGROUNDSLIDESHOW_FILELIST', {
       imageList: [],
       catalogSize: snapshot.entries.length,
@@ -248,19 +278,39 @@ export default class SlideshowController {
     });
 
     const prior = await this.playbackStore.load();
-    if (prior && prior.fingerprint === snapshot.fingerprint) {
-      this.playbackEngine.restore(snapshot, prior);
+    const sourceOk =
+      !prior?.sourceFingerprint ||
+      prior.sourceFingerprint === this.sourceFingerprint;
+
+    if (prior && sourceOk) {
+      // IR15: content fingerprint may change; reconcile keeps cycle + displayed
+      this.playbackEngine.restore(snapshot, {
+        ...prior,
+        sourceFingerprint: this.sourceFingerprint
+      });
       Log.info(
-        `[PLAYBACK] Restored cycle ${prior.cycleId}: displayed=${prior.displayed.length} pending=${prior.pending.length}`
+        `[PLAYBACK] Restored cycle ${prior.cycleId}: displayed=${this.playbackEngine.getState().displayed.length} pending=${this.playbackEngine.getState().pending.length}`
       );
     } else {
-      // IR06 default: fresh cycle; optional legacy import
+      if (prior && !sourceOk) {
+        Log.warn(
+          'Source fingerprint changed – starting a fresh playback cycle (IR31)'
+        );
+      }
       const migration = migrateLegacyTrackers(this.playbackStore, snapshot, {
         importLegacy: config.playbackImportLegacyTracker === true
       });
       this.playbackEngine.startNewCycle(snapshot);
+      const state = this.playbackEngine.getState();
+      state.sourceFingerprint = this.sourceFingerprint;
+      if (config.randomizeImageOrder === false) {
+        // IR26: deterministic catalog order (synologyId asc), not a fixed RNG shuffle
+        state.pending = [...snapshot.entries]
+          .sort((a, b) => a.synologyId - b.synologyId)
+          .map((e) => e.key);
+        this.playbackEngine.setState(state);
+      }
       if (migration.mode === 'imported' && migration.importedKeys.length > 0) {
-        const state = this.playbackEngine.getState();
         const imported = new Set(migration.importedKeys);
         state.displayed = migration.importedKeys;
         state.pending = state.pending.filter((k) => !imported.has(k));
@@ -273,7 +323,84 @@ export default class SlideshowController {
     this.notificationCallback('BACKGROUNDSLIDESHOW_READY', {
       identifier: config.identifier
     });
+    this.scheduleCatalogRefresh(config);
     void this.getNextImage();
+  }
+
+  /**
+   * IR15 – independent catalog refresh. 0 disables. No parallel scans.
+   * Content fingerprint changes reconcile into the current cycle; they do not
+   * force a new cycleId by themselves.
+   */
+  private scheduleCatalogRefresh(config: ModuleConfig): void {
+    if (this.catalogRefreshTimer) {
+      clearInterval(this.catalogRefreshTimer);
+      this.catalogRefreshTimer = null;
+    }
+    const interval = config.catalogRefreshInterval ?? 0;
+    if (!interval || interval <= 0) {
+      return;
+    }
+    this.catalogRefreshTimer = setInterval(() => {
+      void this.refreshCatalog(config);
+    }, interval);
+  }
+
+  private async refreshCatalog(config: ModuleConfig): Promise<void> {
+    if (
+      this.catalogScanInFlight ||
+      !this.catalogService ||
+      !this.playbackEngine
+    ) {
+      return;
+    }
+    if (this.displayInFlight) {
+      Log.debug('Catalog refresh deferred – display in flight');
+      return;
+    }
+    const sources = this.buildCatalogSources(config);
+    if (sources.length === 0) return;
+
+    this.catalogScanInFlight = true;
+    try {
+      const client = await this.synologyManager.ensureClient(config);
+      if (!client) {
+        Log.warn('Catalog refresh skipped – Synology unavailable');
+        return;
+      }
+      const pageSize =
+        config.synologyPageSize || config.synologyMaxPhotos || 500;
+      const before = this.catalogService.getActive()?.fingerprint;
+      const scan = await this.catalogService.scanWithClient(
+        config.synologyUrl,
+        sources,
+        client,
+        { pageSize, catalogLimit: config.synologyCatalogLimit ?? 0 }
+      );
+      if (scan.status !== 'complete') {
+        Log.warn(`Catalog refresh not applied (${scan.status})`);
+        return;
+      }
+      const snapshot = this.catalogService.getActive();
+      if (!snapshot) return;
+      if (snapshot.fingerprint === before) {
+        Log.debug('Catalog refresh: content unchanged');
+        return;
+      }
+      const state = this.playbackEngine.getState();
+      this.playbackEngine.reconcile(snapshot, {
+        ...state,
+        sourceFingerprint: this.sourceFingerprint
+      });
+      await this.playbackStore?.save(this.playbackEngine.getState());
+      Log.info(
+        `[CATALOG] Refresh applied; pending=${this.playbackEngine.getState().pending.length}`
+      );
+    } catch (error) {
+      Log.error(`Catalog refresh failed: ${(error as Error).message}`);
+    } finally {
+      this.catalogScanInFlight = false;
+    }
   }
 
   private logPlaybackDiagnostics(): void {

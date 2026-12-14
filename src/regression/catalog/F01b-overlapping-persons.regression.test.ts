@@ -30,7 +30,9 @@ const entry = (id: number, sourceId: number): CatalogEntry => ({
   sources: [`person_id:${sourceId}`]
 });
 
-const makeFetcher = (albums: Record<number, number[]>): PageFetcher => async (source, offset, limit) => {
+const makeFetcher =
+  (albums: Record<number, number[]>): PageFetcher =>
+  async (source, offset, limit) => {
     const ids = albums[source.id] ?? [];
     const slice = ids.slice(offset, offset + limit);
     if (slice.length === 0) return { kind: 'end', rawCount: 0 };
@@ -40,7 +42,8 @@ const makeFetcher = (albums: Record<number, number[]>): PageFetcher => async (so
       items: slice.map((id) => entry(id, source.id)),
       skipped: 0,
       requestedLimit: limit,
-      effectiveLimit: limit
+      effectiveLimit: limit,
+      rawRecordIds: []
     };
   };
 

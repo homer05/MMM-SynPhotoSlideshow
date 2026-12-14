@@ -48,7 +48,8 @@ describe('[F19] changing album during pagination (fixed)', () => {
         items: ids.map(entry),
         skipped: 0,
         requestedLimit: limit,
-        effectiveLimit: limit
+        effectiveLimit: limit,
+        rawRecordIds: []
       };
     };
 
@@ -78,7 +79,8 @@ describe('[F19] changing album during pagination (fixed)', () => {
         items: slice.map(entry),
         skipped: 0,
         requestedLimit: limit,
-        effectiveLimit: limit
+        effectiveLimit: limit,
+        rawRecordIds: []
       };
     };
 

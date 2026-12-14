@@ -63,7 +63,8 @@ const makeFetcher = (
       items: slice.map((id) => entry(id, `${source.paramName}:${source.id}`)),
       skipped: 0,
       requestedLimit: limit,
-      effectiveLimit: Math.min(limit, pageSize)
+      effectiveLimit: Math.min(limit, pageSize),
+      rawRecordIds: slice
     };
   };
 };
@@ -173,14 +174,41 @@ describe('PhotoCatalogService', () => {
     expect(service.getActive()).toBeNull();
   });
 
-  test('empty catalog is a complete scan', async () => {
+  test('empty source list is a failed scan (IR22)', async () => {
     const service = new PhotoCatalogService({
       load: async () => null,
       save: async () => undefined,
       filePath: ''
     } as never);
     const result = await service.scan(NS, [], makeFetcher({}), {});
+    expect(result.status).toBe('failed');
+    expect(result.reason).toBe('no-sources-configured');
+  });
+
+  test('video-only pages with distinct raw ids complete (IR16)', async () => {
+    const service = new PhotoCatalogService({
+      load: async () => null,
+      save: async () => undefined,
+      filePath: ''
+    } as never);
+    let page = 0;
+    const fetch: PageFetcher = async (_s, offset, limit) => {
+      if (page >= 2) return { kind: 'end', rawCount: 0 };
+      const rawRecordIds = page === 0 ? [101, 102] : [103, 104];
+      page += 1;
+      return {
+        kind: 'page',
+        rawCount: rawRecordIds.length,
+        items: [],
+        skipped: rawRecordIds.length,
+        requestedLimit: limit,
+        effectiveLimit: limit,
+        rawRecordIds
+      };
+    };
+    const result = await service.scan(NS, [person(1)], fetch, { pageSize: 2 });
     expect(result.status).toBe('complete');
     expect(result.entries).toHaveLength(0);
+    expect(result.stats[0].rawRecords).toBe(4);
   });
 });

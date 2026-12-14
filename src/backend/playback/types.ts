@@ -41,6 +41,13 @@ export type PageOutcome =
       skipped: number;
       requestedLimit: number;
       effectiveLimit: number;
+      /**
+       * Unfiltered record ids from the API page (photos + videos).
+       * Used for repeated-page detection (IR16) – never derive from filtered items alone.
+       */
+      rawRecordIds: number[];
+      /** Optional API-reported total for the list (when Synology provides it) */
+      reportedTotal?: number;
     }
   | { kind: 'end'; rawCount: 0 }
   | { kind: 'error'; reason: ErrorReason; code?: number; message?: string };

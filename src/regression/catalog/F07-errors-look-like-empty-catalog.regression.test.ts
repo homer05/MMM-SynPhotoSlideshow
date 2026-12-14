@@ -90,7 +90,8 @@ describe('[F07] errors vs empty catalog (fixed)', () => {
         items: slice.map(entry),
         skipped: 0,
         requestedLimit: limit,
-        effectiveLimit: limit
+        effectiveLimit: limit,
+        rawRecordIds: []
       };
     };
 

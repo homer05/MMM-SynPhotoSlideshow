@@ -21,9 +21,15 @@ import type {
 import CatalogStore from './CatalogStore';
 
 export interface CatalogSource {
-  kind: 'person' | 'concept' | 'geocoding';
+  kind: 'person' | 'concept' | 'geocoding' | 'tag' | 'album' | 'shared' | 'all';
   id: number;
-  paramName: 'person_id' | 'concept_id' | 'geocoding_id';
+  paramName:
+    | 'person_id'
+    | 'concept_id'
+    | 'geocoding_id'
+    | 'tag_id'
+    | 'album_id'
+    | 'none';
 }
 
 export interface CatalogScanOptions {
@@ -153,6 +159,7 @@ export default class PhotoCatalogService {
     );
   }
 
+  // eslint-disable-next-line max-lines-per-function -- paging + IR16/IR17 checks kept together
   private async scanOnce(
     sourceNs: string,
     sources: CatalogSource[],
@@ -164,13 +171,15 @@ export default class PhotoCatalogService {
     const scannedAt = Date.now();
 
     if (sources.length === 0) {
+      // IR22: empty source list is not a valid complete empty catalog when the
+      // caller expected configured albums/tags (caller must pass explicit sources).
       return {
-        status: 'complete',
+        status: 'failed',
         entries: [],
         stats: [],
         fingerprint: fingerprintOf([]),
         scannedAt,
-        reason: 'no-sources'
+        reason: 'no-sources-configured'
       };
     }
 
@@ -242,11 +251,18 @@ export default class PhotoCatalogService {
           outcome.rawCount - outcome.items.length - outcome.skipped
         );
 
-        // Repeated page content (any offset) or ids already seen in this source
-        const idList = outcome.items.map((i) => i.synologyId);
-        const signature = idList.join(',');
-        const overlap = idList.some((id) => seenSourceIds.has(id));
-        if (seenPageSignatures.has(signature) || (offset > 0 && overlap)) {
+        // IR16: repeated-page detection uses RAW record ids (videos included),
+        // never the filtered photo-only list (empty photo pages are legitimate).
+        const rawIds =
+          outcome.rawRecordIds?.length > 0
+            ? outcome.rawRecordIds
+            : outcome.items.map((i) => i.synologyId);
+        const signature = rawIds.join(',');
+        const overlap = rawIds.some((id) => seenSourceIds.has(id));
+        if (
+          signature.length > 0 &&
+          (seenPageSignatures.has(signature) || (offset > 0 && overlap))
+        ) {
           return {
             status: 'inconsistent',
             entries: [...byKey.values()],
@@ -256,8 +272,26 @@ export default class PhotoCatalogService {
             reason: `repeated-page ${sourceStat.source} offset ${offset}`
           };
         }
-        seenPageSignatures.add(signature);
-        for (const id of idList) seenSourceIds.add(id);
+        if (signature.length > 0) {
+          seenPageSignatures.add(signature);
+        }
+        for (const id of rawIds) seenSourceIds.add(id);
+
+        // IR17: if API reports a total and our unique raw ids already exceed it,
+        // the album shifted during pagination.
+        if (
+          typeof outcome.reportedTotal === 'number' &&
+          seenSourceIds.size > outcome.reportedTotal
+        ) {
+          return {
+            status: 'inconsistent',
+            entries: [...byKey.values()],
+            stats: [...stats, sourceStat],
+            fingerprint: fingerprintOf([...byKey.keys()]),
+            scannedAt,
+            reason: `total-drift ${sourceStat.source} seen=${seenSourceIds.size} total=${outcome.reportedTotal}`
+          };
+        }
 
         for (const item of outcome.items) {
           const key =

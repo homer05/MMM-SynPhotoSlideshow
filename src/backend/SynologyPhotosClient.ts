@@ -479,6 +479,7 @@ class SynologyPhotosClient {
         }
         let skipped = 0;
         const items: CatalogEntry[] = [];
+        const rawRecordIds = rawPhotos.map((photo) => photo.id);
         for (const photo of rawPhotos) {
           if (photo.type !== 'photo' && photo.type !== 'live_photo') {
             skipped += 1;
@@ -498,13 +499,19 @@ class SynologyPhotosClient {
             sources: [`${paramName}:${albumId}`]
           });
         }
+        const reportedTotal =
+          typeof response.data.data.total === 'number'
+            ? (response.data.data.total as number)
+            : undefined;
         return {
           kind: 'page',
           rawCount: rawPhotos.length,
           items,
           skipped,
           requestedLimit: limit,
-          effectiveLimit: limit
+          effectiveLimit: limit,
+          rawRecordIds,
+          reportedTotal
         };
       }
 

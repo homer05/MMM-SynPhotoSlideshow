@@ -53,7 +53,8 @@ describe('[F05] error 120 limit fallback (fixed)', () => {
         items: slice.map(entry),
         skipped: 0,
         requestedLimit: limit,
-        effectiveLimit: limit
+        effectiveLimit: limit,
+        rawRecordIds: []
       };
     };
 
