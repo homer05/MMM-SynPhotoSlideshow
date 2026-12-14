@@ -2,6 +2,29 @@
 
 All notable changes to MMM-SynPhotoSlideshow are documented in this file.
 
+## Unreleased – Reliable Playback (Gate 3, branch `feature/reliable-playback`)
+
+### Fixed / added (Gate 3 packages A–E)
+
+- Source-bound journal replay; fail-event retry restore; reconcile preserves persistent fields
+- Account/share/instance source fingerprints; per-instance data dirs with legacy flat `data/` compat
+- Cache-first image load without NAS; NAS recovery scheduler; empty-start catalog bootstrap
+- Strict ACK/FAILED key rejection; serialized controller transitions; init single-flight
+- Catalog `reportedTotal` drift / coverage inconsistency detection
+- Album / tag / shared / all photo sources on typed browse path
+- Deterministic order across refresh and cycle transitions
+- Display log append/rotate; success log after ACK; Logger path candidates; base64 redaction
+- Controller E2E harness; ImageListManager tracker path tests fixed (known failures 49→46)
+
+### Docs
+
+- `docs/GATE3_REVIEW.md`, `TEST_REPORT.md`, `PERFORMANCE_REPORT.md`, `SECURITY_REVIEW.md`
+- `docs/DEPLOYMENT.md`, `ROLLBACK.md`, `MIGRATION.md`, `CRASH_RECOVERY.md`
+
+### Open (Gate 3 not closed)
+
+- 46 known legacy unit failures (IR30); IR11 operator baseline map; F23 metadata lock; full 30 E2E; Pi measurements
+
 ## [2.0.0] - 2024 - TypeScript Refactoring Release
 
 ### Major Changes

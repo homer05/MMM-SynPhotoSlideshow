@@ -2,14 +2,14 @@
 
 ## Status
 
-| Gate                                                  | Status                                                                        |
-| ----------------------------------------------------- | ----------------------------------------------------------------------------- |
-| Gate 0 – Baseline                                     | **Done** (this branch)                                                        |
-| Gate 1 – Root cause + regression tests + docs + rules | **Done** (this branch)                                                        |
-| Gate 2 – Reliable Playback MVP                        | **Done** – [GATE2_REVIEW.md](GATE2_REVIEW.md)                                 |
-| Gate 2.1 – Independent review remediation             | **Done (conditional)** – [GATE2_1_REVIEW.md](GATE2_1_REVIEW.md); IR30 partial |
-| Gate 3 – Hardening                                    | **Blocked** – waiting for explicit operator approval                          |
-| Gate 4 – Release                                      | Not started                                                                   |
+| Gate                                                  | Status                                                                         |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Gate 0 – Baseline                                     | **Done** (this branch)                                                         |
+| Gate 1 – Root cause + regression tests + docs + rules | **Done** (this branch)                                                         |
+| Gate 2 – Reliable Playback MVP                        | **Done** – [GATE2_REVIEW.md](GATE2_REVIEW.md)                                  |
+| Gate 2.1 – Independent review remediation             | **Done (conditional)** – [GATE2_1_REVIEW.md](GATE2_1_REVIEW.md); IR30 partial  |
+| Gate 3 – Hardening                                    | **Executed – NOT CLOSED** – [GATE3_REVIEW.md](GATE3_REVIEW.md); IR30/IR11 open |
+| Gate 4 – Release                                      | **Blocked** – needs explicit operator approval after Gate 3 open items         |
 
 ## Gate 2 – Reliable Playback MVP (after approval)
 
@@ -41,11 +41,11 @@ For each fixed finding: change `regressionTest` → `test`, remove/invert `[EVID
 - Cache keys unchanged; no production deploy
 
 **Fixed in Gate 2:** F01, F01b, F02, F03, F04, F05, F06, F07, F08, F09, F10, F12, F13, F15, F16, F17, F18, F19, F20 (path disabled), F25, F26, RC1.  
-**Gate 3:** F11 polish, F21–F24, F27, Pi performance, remaining 49 stale unit tests, long-run simulation.
+**Gate 3:** See [GATE3_REVIEW.md](GATE3_REVIEW.md). Done in-branch: IR17/22/32–41/43–45, F11/F21/F22/F24/F27 partial, controller E2E slice. Open: IR30 (46), IR11, F23, full 30 E2E, Pi metrics.
 
 ## Gate 3 – Hardening
 
-Retry/quarantine policy, performance (100k simulation, incremental cache size), security (F20 `execFile`/disable, F13 login POST, F27 no base64 logs), metadata lock (F23), Logger path (F21), metadata DB default init (F22), suspend/resume (F26), debug overlay (off by default), long-run simulation.
+Executed on `feature/reliable-playback` under FakeSynologyNas-only rules. Remaining mandatory work before declaring Gate 3 closed: IR30 cleanup, full controller/frontend E2E matrix, F23 metadata lock, Pi performance, operator IR11.
 
 ## Gate 4 – Release
 

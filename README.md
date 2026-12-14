@@ -1,9 +1,15 @@
 # MMM-SynPhotoSlideshow
 
+## Development status (reliable playback)
+
+Gate 0–2.1 are complete on branch `feature/reliable-playback`. Gate 3 hardening was executed but is **not closed** — see [docs/GATE3_REVIEW.md](docs/GATE3_REVIEW.md). Gate 4 / mm2 deploy require explicit approval.
+
+Key docs: [ARCHITECTURE.md](docs/ARCHITECTURE.md), [DEPLOYMENT.md](docs/DEPLOYMENT.md), [MIGRATION.md](docs/MIGRATION.md), [CRASH_RECOVERY.md](docs/CRASH_RECOVERY.md).
+
 > **⚠️ This is a Fork / Dies ist ein Fork**  
 > This repository is a fork of the original [MMM-SynPhotoSlideshow](https://github.com/spydersoft-consulting/MMM-SynPhotoSlideshow) with additional features and enhancements.  
-> Dieses Repository ist ein Fork des originalen [MMM-SynPhotoSlideshow](https://github.com/spydersoft-consulting/MMM-SynPhotoSlideshow) mit zusätzlichen Features und Verbesserungen.  
-> 
+> Dieses Repository ist ein Fork des originalen [MMM-SynPhotoSlideshow](https://github.com/spydersoft-consulting/MMM-SynPhotoSlideshow) mit zusätzlichen Features und Verbesserungen.
+>
 > **📖 For a complete list of differences, see [docs/FORK_DIFFERENCES.md](docs/FORK_DIFFERENCES.md)**  
 > **📖 Für eine vollständige Liste der Unterschiede, siehe [docs/FORK_DIFFERENCES.md](docs/FORK_DIFFERENCES.md)**
 
@@ -356,6 +362,7 @@ Display capture date and addresses from `photo_metadata.json` with automatic UTC
 ```
 
 **Available `imageInfo` options:**
+
 - `capturedate` - Capture date from metadata (UTC → CET/CEST)
 - `fulladdress` - Full address from metadata
 - `shortaddress` - Short address format "City - Country"

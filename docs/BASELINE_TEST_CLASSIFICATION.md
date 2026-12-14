@@ -1,6 +1,7 @@
 # Baseline Test Failure Classification (IR03)
 
-Source: 49 failures at Gate 0 baseline commit `068543d` (`scripts/known-test-failures.json`).
+Source: originally 49 failures at Gate 0 baseline commit `068543d` (`scripts/known-test-failures.json`).  
+Gate 3 Package E cleared the 3 `ImageListManager.test.ts` path failures → **46 remaining**.
 
 IR03 categories used below:
 

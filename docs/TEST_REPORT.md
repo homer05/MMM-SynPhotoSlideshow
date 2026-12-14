@@ -1,61 +1,51 @@
-# Test Report
+# Test Report (Gate 3)
 
-## How to run
+## Distinction of evidence
+
+| Class                    | Meaning                                                            |
+| ------------------------ | ------------------------------------------------------------------ |
+| **Synthetic / mocked**   | Jest + FakeSynologyNas / injected engines; default for this branch |
+| **Real Synology**        | Not run in Gate 3                                                  |
+| **Raspberry Pi (`mm2`)** | Not run in Gate 3                                                  |
+
+## Gate 3 package regression highlights
+
+- Package A: IR32, IR34, IR35, IR36 – pass
+- Package B: IR33, IR37, IR39, IR40, IR44 – pass
+- Package C: IR17 total-drift, IR22 source modes, IR41 order – pass
+- Package D: F11 log append, IR42 write metrics (Windows) – pass
+- Package E: `gate3-controller.e2e.test.ts` (4 scenarios) – pass; ImageListManager suite green
+
+## Known legacy failures (IR30)
+
+`scripts/known-test-failures.json` count: **46** (was 49).
+
+Cleared in Gate 3:
+
+- `ImageListManager.test.ts` tracker path assertions (3)
+
+Still known:
+
+- `SlideshowController.test.ts` (~20)
+- `ImageProcessor.test.ts` (~12)
+- `ModuleController.test.ts` (~9)
+- `SynologyPhotosClient.test.ts` (~5)
+
+Policy unchanged: allowlist may only shrink; no `test.failing` / skip for mandatory acceptance tests.
+
+## E2E coverage
+
+| Suite                                  | Controllers                                 | Notes                                             |
+| -------------------------------------- | ------------------------------------------- | ------------------------------------------------- |
+| `gate21-reliable-playback.e2e.test.ts` | Catalog + Engine + Store                    | Large catalog / multi-cycle                       |
+| `gate3-controller.e2e.test.ts`         | Real `SlideshowController` ACK path + Store | Cycles, restart, mismatched ACK, source isolation |
+
+**Gap:** full MagicMirror socket + `ModuleController` DOM ACK for all 30 named scenarios; 50k/100k scale on device.
+
+## Commands used (dev PC)
 
 ```powershell
 $env:Path = "$env:LOCALAPPDATA\node22-portable\node-v22.24.0-win-x64;$env:Path"
-npm ci
 npx tsc --noEmit
-npm run build
-npx jest                     # full suite
-npx jest src/regression src/backend/catalog src/backend/playback
-npm run test:report          # classified report when available
+npx jest --testPathPatterns="IR32|IR33|IR34|IR35|IR36|IR37|IR39|IR40|IR41|IR42|IR17|IR22|F11|gate3-controller|ImageListManager.test" --no-coverage
 ```
-
-## Gate 2.1 results (2026-12-14)
-
-See [GATE2_1_REVIEW.md](GATE2_1_REVIEW.md).
-
-- P0 persistence / ACK / catalog paging findings IR12–IR21, IR23–IR29, IR31: **fixed** with regression tests.
-- IR22 album/tag/share on reliable path: **partial** (refuses silent empty).
-- IR30 full green suite: **partial** (49 known allowlisted failures remain; 0 unexpected target).
-- E2E: overlapping catalog + mid restart + cycle-2 journal isolation; 10k FS persistence (`journalBytes≈917KiB`, `stateBytes≈180KiB` on Windows-dev).
-
-## Gate 2 results (2026-12-14)
-
-| Metric                                   | Baseline `068543d` | Gate 2         |
-| ---------------------------------------- | ------------------ | -------------- |
-| Total tests                              | 553                | 611            |
-| Passed                                   | 504                | 562            |
-| Failed                                   | 49                 | 49             |
-| Unexpected vs `known-test-failures.json` | —                  | **0**          |
-| Catalog/playback/regression focused      | —                  | **51/51 pass** |
-| `npm ci` / `tsc` / Rollup                | ci failed          | **all pass**   |
-
-IR03 classification of the 49 baseline failures: [BASELINE_TEST_CLASSIFICATION.md](BASELINE_TEST_CLASSIFICATION.md).  
-Gate 2 detail: [GATE2_REVIEW.md](GATE2_REVIEW.md).
-
-### Gate 2 mandatory findings (normal `test()`, no `test.failing`)
-
-| Finding                                            | Status                                     |
-| -------------------------------------------------- | ------------------------------------------ |
-| F01, F01b, F05, F06, F07, F13, F19                 | Fixed                                      |
-| F02, F03, F04, F06-pb, F09, F10, F12, F15–F18, RC1 | Fixed                                      |
-| F08, F20, F25, F26                                 | Fixed                                      |
-| F11                                                | Still open (evidence + regression.failing) |
-
-### IR10 10k simulation (Windows-dev)
-
-`{"platform":"windows-dev","photos":10000,"cycleMs":~1138,"heapUsedMb":~63}` — not a Pi measurement.
-
-## Gate 0 baseline (`068543d`)
-
-|        | Suites | Tests                           |
-| ------ | ------ | ------------------------------- |
-| Total  | 15     | 553                             |
-| Passed | 10     | 504                             |
-| Failed | 5      | **49** (all known / catalogued) |
-
-## Gate 1 regression suite (historical)
-
-At Gate 1 close, regressions used `regressionTest` (= `test.failing`) with `[EVIDENCE]` of the bugs. Gate 2 converted mandatory findings to positive invariant tests; evidence of the original defects remains in git history.

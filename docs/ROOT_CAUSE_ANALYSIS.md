@@ -21,7 +21,7 @@ Verified against the local baseline (`068543d`) with automated regression + evid
 | **F08**     | `IMAGE_UPDATED` before `onload` / DOM; no token; no FAILED                                | ACK payload `{url}` only                                  |
 | **F09**     | `__dirname/../..` → MagicMirror root for tracker/cache/metadata                           | Bundle + path evidence                                    |
 | **F10**     | No single-flight on `getNextImage`; flag only guards preload                              | Source inspection                                         |
-| **F11**     | `writeFile` truncates debug log on every re-init                                          | Second init → 1 data line left                            |
+| **F11**     | `writeFile` truncated debug log on every re-init (Gate 3: append-only + rotate)           | Fixed in Gate 3 Package D                                 |
 | **F12**     | Full tracker re-read after every append                                                   | 20 appends → 20 `readFileSync`                            |
 | **F13**     | Session leak, `_sid` in URLs, stale URL as image, GET+passwd                              | 6 logins / 6 sessions / 0 logouts                         |
 | **F19**     | Offset paging over changing album                                                         | 5 inserts → 5 duplicates; 5 deletes → 5 skips             |
