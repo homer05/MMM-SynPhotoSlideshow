@@ -590,8 +590,8 @@ describe('ModuleController', () => {
       controller.displayImage(imageInfo);
 
       expect(mockLog.log).toHaveBeenCalledWith(
-        '[MMM-SynPhotoSlideshow] Creating image element, src:',
-        'data:image/jpeg;base64,test'
+        '[MMM-SynPhotoSlideshow] Creating image element, src length:',
+        'data:image/jpeg;base64,test'.length
       );
     });
 

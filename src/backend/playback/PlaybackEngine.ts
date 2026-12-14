@@ -266,9 +266,13 @@ export default class PlaybackEngine {
     if (!inflight || inflight.token !== token) return null;
     const { key } = inflight;
     const pending = this.state.pending.filter((k) => k !== key);
-    const displayed = this.state.displayed.includes(key)
+    const alreadyDisplayed = this.state.displayed.includes(key);
+    const displayed = alreadyDisplayed
       ? this.state.displayed
       : [...this.state.displayed, key];
+    // IR18: measure unexpected auto-repeats within the same cycle
+    const unexpectedRepeats =
+      (this.state.unexpectedRepeats ?? 0) + (alreadyDisplayed ? 1 : 0);
     const history = [...this.state.history, key].slice(-this.historyLimit);
     const retries = { ...this.state.retries };
     delete retries[key];
@@ -279,7 +283,8 @@ export default class PlaybackEngine {
       retries,
       lastDisplayed: key,
       history,
-      inFlight: undefined
+      inFlight: undefined,
+      unexpectedRepeats
     };
     return this.state;
   }
@@ -302,7 +307,8 @@ export default class PlaybackEngine {
           ...this.state.quarantined,
           [key]: { reason, since: Date.now(), attempts }
         },
-        inFlight: undefined
+        inFlight: undefined,
+        failedDisplays: (this.state.failedDisplays ?? 0) + 1
       };
       delete this.state.retries[key];
     } else {
@@ -311,7 +317,8 @@ export default class PlaybackEngine {
         ...this.state,
         pending: [...pending, key],
         retries: { ...this.state.retries, [key]: attempts },
-        inFlight: undefined
+        inFlight: undefined,
+        failedDisplays: (this.state.failedDisplays ?? 0) + 1
       };
     }
     return this.state;
@@ -373,5 +380,20 @@ export default class PlaybackEngine {
     }
     // history[-1] is current; previous is history[-2]
     return this.state.history[this.state.history.length - 2] ?? null;
+  }
+
+  /** IR18: record a manual re-show (PREVIOUS) separately from unexpected repeats */
+  recordManualReshow(): void {
+    this.state = {
+      ...this.state,
+      manualReshows: (this.state.manualReshows ?? 0) + 1
+    };
+  }
+
+  recordFailedDisplay(): void {
+    this.state = {
+      ...this.state,
+      failedDisplays: (this.state.failedDisplays ?? 0) + 1
+    };
   }
 }
