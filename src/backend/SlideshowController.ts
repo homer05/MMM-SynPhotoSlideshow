@@ -24,7 +24,11 @@ import CatalogStore from './catalog/CatalogStore';
 import PlaybackEngine from './playback/PlaybackEngine';
 import PlaybackStateStore from './playback/PlaybackStateStore';
 import { migrateLegacyTrackers } from './playback/LegacyTrackerMigration';
-import type { DisplayAck, DisplayFailed } from './playback/types';
+import type { DisplayAck, DisplayFailed, PhotoKey } from './playback/types';
+import {
+  computeBackoffMs,
+  DEFAULT_GLOBAL_FAILURE_BUDGET
+} from './playback/RetryPolicy';
 import type { ImageInfo, ModuleConfig } from '../types';
 
 export type NotificationCallback = (
@@ -70,7 +74,23 @@ export default class SlideshowController {
 
   private displayInFlight = false;
 
+  /** Token currently awaiting ACK (IR14) */
+  private activeDisplayToken: string | null = null;
+
+  /** Authoritative key for activeDisplayToken (IR24) */
+  private activeDisplayKey: PhotoKey | null = null;
+
   private ackTimer: NodeJS.Timeout | null = null;
+
+  /** Token the ackTimer belongs to – ignore timeouts for superseded displays */
+  private ackTimerToken: string | null = null;
+
+  /** Display generation; stale download callbacks must not notify (IR14) */
+  private displayGeneration = 0;
+
+  private paused = false;
+
+  private globalFailureStreak = 0;
 
   private initialized = false;
 
@@ -279,31 +299,61 @@ export default class SlideshowController {
     if (!this.reliablePlayback || !this.playbackEngine || !this.playbackStore) {
       return;
     }
-    if (this.ackTimer) {
-      clearTimeout(this.ackTimer);
-      this.ackTimer = null;
-    }
-    const state = this.playbackEngine.acknowledge(ack.token);
-    if (!state) {
-      Log.debug(`Ignoring stale/duplicate ACK token=${ack.token}`);
+    // IR14: validate token before any side effects (timer / inFlight)
+    if (this.activeDisplayToken && ack.token !== this.activeDisplayToken) {
+      Log.debug(`Ignoring stale ACK token=${ack.token}`);
       return;
     }
-    // IR24: journal uses engine-authoritative key, never an unchecked frontend key
-    const key = state.lastDisplayed;
-    if (key) {
-      await this.playbackStore.commitAck(state, ack.token, key);
-    } else {
-      await this.playbackStore.save(state);
+    // IR24: reject forged frontend keys that disagree with the active display
+    if (ack.key && this.activeDisplayKey && ack.key !== this.activeDisplayKey) {
+      Log.warn(
+        `ACK key mismatch for token=${ack.token}; using authoritative engine key`
+      );
     }
+
+    const state = this.playbackEngine.acknowledge(ack.token);
+    if (!state) {
+      Log.debug(`Ignoring duplicate/unknown ACK token=${ack.token}`);
+      return;
+    }
+
+    this.clearAckTimerIfToken(ack.token);
+
+    const key = state.lastDisplayed;
+    try {
+      if (key) {
+        await this.playbackStore.commitAck(state, ack.token, key);
+      } else {
+        await this.playbackStore.save(state);
+      }
+    } catch (error) {
+      Log.error(`Persistence failed after ACK: ${(error as Error).message}`);
+      // Keep inFlight cleared so we do not wedge; state may replay from journal
+    }
+
     this.displayInFlight = false;
+    this.activeDisplayToken = null;
+    this.activeDisplayKey = null;
+    this.globalFailureStreak = 0;
     this.logPlaybackDiagnostics();
 
     if (this.playbackEngine.isCycleComplete()) {
       Log.info('Playback cycle complete – starting next cycle');
       this.playbackEngine.startNextCycle();
-      await this.playbackStore.commitCycleTransition(
-        this.playbackEngine.getState()
-      );
+      try {
+        await this.playbackStore.commitCycleTransition(
+          this.playbackEngine.getState()
+        );
+      } catch (error) {
+        Log.error(
+          `Cycle transition persistence failed: ${(error as Error).message}`
+        );
+      }
+    }
+
+    // IR29: ACK must not resume a paused slideshow
+    if (this.paused) {
+      return;
     }
 
     const speed = this.config?.slideshowSpeed || 10000;
@@ -316,20 +366,78 @@ export default class SlideshowController {
     if (!this.reliablePlayback || !this.playbackEngine || !this.playbackStore) {
       return;
     }
-    if (this.ackTimer) {
-      clearTimeout(this.ackTimer);
-      this.ackTimer = null;
+    // IR14: stale / duplicate FAILED – no side effects
+    if (this.activeDisplayToken && failure.token !== this.activeDisplayToken) {
+      Log.debug(`Ignoring stale FAILED token=${failure.token}`);
+      return;
     }
+
     const state = this.playbackEngine.fail(
       failure.token,
       failure.reason || 'display-failed'
     );
-    if (state) {
-      await this.playbackStore.save(state);
+    if (!state) {
+      Log.debug(`Ignoring unknown FAILED token=${failure.token}`);
+      return;
     }
+
+    const failedKey = this.activeDisplayKey;
+    this.clearAckTimerIfToken(failure.token);
     this.displayInFlight = false;
+    this.activeDisplayToken = null;
+    this.activeDisplayKey = null;
+
+    const isGlobal =
+      failure.reason === 'download-failed' ||
+      failure.reason === 'ack-timeout' ||
+      failure.reason === 'nas-unreachable';
+    if (isGlobal) {
+      this.globalFailureStreak += 1;
+    }
+
+    try {
+      if (failedKey) {
+        await this.playbackStore.commitFail(state, failure.token, failedKey);
+      } else {
+        await this.playbackStore.save(state);
+      }
+    } catch (error) {
+      Log.error(`Persistence failed after FAILED: ${(error as Error).message}`);
+    }
+
     Log.warn(`Display failed token=${failure.token}: ${failure.reason ?? ''}`);
-    void this.getNextImage();
+
+    if (this.paused) {
+      return;
+    }
+
+    // IR21: stop rapid cycling when everything is unavailable
+    if (
+      this.playbackEngine.isCycleComplete() &&
+      this.globalFailureStreak >= DEFAULT_GLOBAL_FAILURE_BUDGET
+    ) {
+      Log.warn(
+        'Global failure budget exhausted – holding cycle (no auto reset)'
+      );
+      return;
+    }
+
+    const delay = computeBackoffMs({
+      attempt: this.globalFailureStreak,
+      baseMs: 500,
+      maxMs: 30_000
+    });
+    setTimeout(() => {
+      void this.getNextImage();
+    }, delay);
+  }
+
+  private clearAckTimerIfToken(token: string): void {
+    if (this.ackTimer && this.ackTimerToken === token) {
+      clearTimeout(this.ackTimer);
+      this.ackTimer = null;
+      this.ackTimerToken = null;
+    }
   }
 
   /**
@@ -627,12 +735,21 @@ export default class SlideshowController {
    */
   private async getNextImageReliable(): Promise<void> {
     if (!this.config || !this.playbackEngine || !this.playbackStore) return;
+    if (this.paused) {
+      Log.debug('getNextImageReliable skipped – paused');
+      return;
+    }
     if (this.displayInFlight) {
       Log.debug('getNextImageReliable skipped – display already in flight');
       return;
     }
 
+    // IR21: do not spin new cycles when the bag is only quarantined failures
     if (this.playbackEngine.isCycleComplete()) {
+      if (this.globalFailureStreak >= DEFAULT_GLOBAL_FAILURE_BUDGET) {
+        Log.warn('Holding playback – global failure budget exhausted');
+        return;
+      }
       this.playbackEngine.startNextCycle();
       await this.playbackStore.commitCycleTransition(
         this.playbackEngine.getState()
@@ -654,38 +771,30 @@ export default class SlideshowController {
       return;
     }
 
+    this.displayGeneration += 1;
+    const generation = this.displayGeneration;
     this.displayInFlight = true;
-    const client = this.synologyManager.getClient();
-    const imageUrl = client
-      ? (
-          client as unknown as {
-            getPhotoUrlPublic?: (
-              id: number,
-              cacheKey: string | undefined,
-              spaceId: number
-            ) => string;
-          }
-        ).getPhotoUrlPublic?.(
-          entry.synologyId,
-          entry.thumbCacheKey,
-          entry.spaceId
-        ) ||
-        // Fall back: temporary URL builder via downloadOriginal / thumbnail path
-        null
-      : null;
+    this.activeDisplayToken = token;
+    this.activeDisplayKey = key;
 
-    // Build thumbnail URL through existing private method via a thin public wrapper
-    const url =
-      imageUrl ||
-      this.buildThumbnailUrl(
-        entry.synologyId,
-        entry.thumbCacheKey,
-        entry.spaceId
-      );
+    const client = this.synologyManager.getClient();
+    const url = this.buildThumbnailUrl(
+      entry.synologyId,
+      entry.thumbCacheKey,
+      entry.spaceId
+    );
 
     this.imageProcessor?.readFile(
       entry.filename,
       (data, metadata) => {
+        // IR14: ignore late download callbacks after a newer display started
+        if (
+          generation !== this.displayGeneration ||
+          this.activeDisplayToken !== token
+        ) {
+          Log.debug('Ignoring stale download callback');
+          return;
+        }
         if (!data) {
           void this.handleDisplayFailed({
             token,
@@ -707,7 +816,6 @@ export default class SlideshowController {
           metadata
         };
         if (this.imageDisplayLogger) {
-          // Logger still fires at send time; ACK-only logging is Gate 3 polish
           void this.imageDisplayLogger.logImageDisplay(
             payload,
             entry.synologyId
@@ -716,7 +824,12 @@ export default class SlideshowController {
         this.notificationCallback('BACKGROUNDSLIDESHOW_DISPLAY_IMAGE', payload);
 
         const timeout = this.config?.playbackAckTimeout || 30000;
+        if (this.ackTimer) {
+          clearTimeout(this.ackTimer);
+        }
+        this.ackTimerToken = token;
         this.ackTimer = setTimeout(() => {
+          if (this.ackTimerToken !== token) return;
           void this.handleDisplayFailed({
             token,
             key,
@@ -862,22 +975,22 @@ export default class SlideshowController {
   // when all current images have been shown
 
   /**
-   * Pause the slideshow
+   * Pause the slideshow (IR29)
    */
   pause(): void {
+    this.paused = true;
     this.timerManager?.stopAllTimers();
   }
 
   /**
-   * Resume/start the slideshow
+   * Resume/start the slideshow (IR29)
    */
   play(): void {
+    this.paused = false;
     const slideshowSpeed = this.config?.slideshowSpeed || 10000;
     this.timerManager?.startSlideshowTimer(() => {
       void this.getNextImage();
     }, slideshowSpeed);
-
-    // Note: Refresh timer removed - images are now loaded dynamically
   }
 
   /**

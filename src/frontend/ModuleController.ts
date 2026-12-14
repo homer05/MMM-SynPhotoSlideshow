@@ -67,6 +67,9 @@ export default class ModuleController {
 
   private savedIndex: number | null = null;
 
+  /** Active display token – supersedes prior in-flight loads (IR23 / IR29) */
+  private activeDisplayToken: string | undefined;
+
   private readonly callbacks: NotificationCallbacks;
 
   private readonly Log: LoggerInterface;
@@ -397,9 +400,12 @@ export default class ModuleController {
       this.playingVideo = false;
     }
 
+    // IR23 / IR29: supersede any previous in-flight display
+    this.activeDisplayToken = imageinfo.token;
+
     this.Log.log(
-      '[MMM-SynPhotoSlideshow] Creating image element, src:',
-      imageinfo.data
+      '[MMM-SynPhotoSlideshow] Creating image element, src length:',
+      typeof imageinfo.data === 'string' ? imageinfo.data.length : 0
     );
     const image = new Image();
     if (!imageinfo.data) {
@@ -420,6 +426,13 @@ export default class ModuleController {
     };
 
     image.onerror = () => {
+      if (
+        imageinfo.token &&
+        this.activeDisplayToken &&
+        imageinfo.token !== this.activeDisplayToken
+      ) {
+        return;
+      }
       this.Log.error(
         `[MMM-SynPhotoSlideshow] Image failed to load: ${imageinfo.path}`
       );
@@ -440,13 +453,40 @@ export default class ModuleController {
   /**
    * Handle image load event
    */
+  // eslint-disable-next-line max-lines-per-function -- DOM + ACK path kept together for IR23 clarity
   private handleImageLoad(image: HTMLImageElement, imageinfo: ImageInfo): void {
+    // IR23 / IR29: ignore superseded loads
+    if (
+      imageinfo.token &&
+      this.activeDisplayToken &&
+      imageinfo.token !== this.activeDisplayToken
+    ) {
+      this.Log.debug(
+        '[MMM-SynPhotoSlideshow] Ignoring stale image load for superseded token'
+      );
+      return;
+    }
+
     this.Log.log(
       '[MMM-SynPhotoSlideshow] Image loaded successfully',
       image.width,
       'x',
       image.height
     );
+
+    // IR23: cannot ACK without a live container
+    if (!this.imagesDiv) {
+      this.callbacks.sendSocketNotification(
+        'BACKGROUNDSLIDESHOW_IMAGE_FAILED',
+        {
+          token: imageinfo.token,
+          key: imageinfo.key,
+          path: imageinfo.path,
+          reason: 'missing-dom-container'
+        }
+      );
+      return;
+    }
 
     // Destroy Leaflet maps in old transition divs BEFORE cleanupOldImages removes them
     // This prevents memory leaks from Leaflet map instances
@@ -539,14 +579,26 @@ export default class ModuleController {
       this.updateImageInfo(imageinfo, '');
     }
 
-    this.imagesDiv?.appendChild(transitionDiv);
+    this.imagesDiv.appendChild(transitionDiv);
+    if (!this.imagesDiv.contains(transitionDiv)) {
+      this.callbacks.sendSocketNotification(
+        'BACKGROUNDSLIDESHOW_IMAGE_FAILED',
+        {
+          token: imageinfo.token,
+          key: imageinfo.key,
+          path: imageinfo.path,
+          reason: 'dom-insert-failed'
+        }
+      );
+      return;
+    }
     this.Log.log('[MMM-SynPhotoSlideshow] Image appended to DOM');
     this.Log.log(
       '[MMM-SynPhotoSlideshow] imagesDiv children count:',
-      this.imagesDiv?.children.length
+      this.imagesDiv.children.length
     );
 
-    // Gate 2 / F08: ACK only after onload + DOM insertion, with playback token
+    // Gate 2 / F08 / IR23: ACK only after onload + verified DOM insertion
     this.callbacks.sendSocketNotification('BACKGROUNDSLIDESHOW_IMAGE_UPDATED', {
       token: imageinfo.token,
       key: imageinfo.key,
