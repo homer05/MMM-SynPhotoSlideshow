@@ -18,29 +18,20 @@
 
 ## Known legacy failures (IR30)
 
-`scripts/known-test-failures.json` count: **46** (was 49).
-
-Cleared in Gate 3:
-
-- `ImageListManager.test.ts` tracker path assertions (3)
-
-Still known:
-
-- `SlideshowController.test.ts` (~20)
-- `ImageProcessor.test.ts` (~12)
-- `ModuleController.test.ts` (~9)
-- `SynologyPhotosClient.test.ts` (~5)
-
-Policy unchanged: allowlist may only shrink; no `test.failing` / skip for mandatory acceptance tests.
+`scripts/known-test-failures.json` count: **0** (RC WP1 cleared IR30).
 
 ## E2E coverage
 
-| Suite                                  | Controllers                                 | Notes                                             |
-| -------------------------------------- | ------------------------------------------- | ------------------------------------------------- |
-| `gate21-reliable-playback.e2e.test.ts` | Catalog + Engine + Store                    | Large catalog / multi-cycle                       |
-| `gate3-controller.e2e.test.ts`         | Real `SlideshowController` ACK path + Store | Cycles, restart, mismatched ACK, source isolation |
+| Suite                                  | Controllers                                 | Notes                             |
+| -------------------------------------- | ------------------------------------------- | --------------------------------- |
+| `gate21-reliable-playback.e2e.test.ts` | Catalog + Engine + Store                    | Large catalog / multi-cycle       |
+| `gate3-controller.e2e.test.ts`         | Real `SlideshowController` ACK path + Store | Cycles, restart, ACK, isolation   |
+| `gate3-scenario-matrix.e2e.test.ts`    | Controller + Engine + Store                 | **S01–S30** named matrix (RC WP4) |
+| `gate3-frontend-ack.e2e.test.ts`       | ModuleController jsdom ACK/FAILED           | **FE01–FE05**                     |
 
-**Gap:** full MagicMirror socket + `ModuleController` DOM ACK for all 30 named scenarios; 50k/100k scale on device.
+See [E2E_SCENARIO_MATRIX.md](E2E_SCENARIO_MATRIX.md).
+
+**Gap (device):** live MagicMirror socket on `mm2`; Pi SD/heap under real 50k–100k cache.
 
 ## Commands used (dev PC)
 

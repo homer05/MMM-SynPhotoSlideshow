@@ -44,27 +44,27 @@
 
 ## Mandatory acceptance criteria
 
-| Criterion                                    | Result                                                                                                                               |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `npm ci` successful                          | **Not re-verified in Gate 3** – Gate 2 lockfile sync assumed; operator should re-run                                                 |
-| TypeScript build                             | **Pass** (`tsc --noEmit`)                                                                                                            |
-| Rollup build                                 | **Not re-run in Package F** – required before Gate 4                                                                                 |
-| Full green mandatory suite                   | **Fail** – 46 known legacy failures remain                                                                                           |
-| Independently reproduced P0s IR32–IR41,17,22 | **Pass** (unit/regression)                                                                                                           |
-| No cross-source journal                      | **Pass** (IR32)                                                                                                                      |
-| Offline cache playback                       | **Pass** (IR33 regression; not live MagicMirror+NAS-off on mm2)                                                                      |
-| Automatic NAS recovery                       | **Pass** (scheduler unit path; not live mm2)                                                                                         |
-| Full 30-scenario controller+frontend E2E     | **Partial** – `gate3-controller.e2e.test.ts` covers core store/ACK/cycle/source; not all 30; ModuleController socket path incomplete |
-| 10k/50k/100k scale                           | **Partial** – 10k simulation exists; 50k/100k not newly measured on Pi                                                               |
-| Existing 22 GB cache keys                    | **Preserved** (`thumbnail_<id>_<space>`, `original_<id>_<space>`)                                                                    |
-| No real NAS / no mm2 deploy / no git push    | **Honored**                                                                                                                          |
+| Criterion                                    | Result                                                                                                                 |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `npm ci` successful                          | **Not re-verified in Gate 3** – Gate 2 lockfile sync assumed; operator should re-run                                   |
+| TypeScript build                             | **Pass** (`tsc --noEmit`)                                                                                              |
+| Rollup build                                 | **Not re-run in Package F** – required before Gate 4                                                                   |
+| Full green mandatory suite                   | **Fail** – 46 known legacy failures remain                                                                             |
+| Independently reproduced P0s IR32–IR41,17,22 | **Pass** (unit/regression)                                                                                             |
+| No cross-source journal                      | **Pass** (IR32)                                                                                                        |
+| Offline cache playback                       | **Pass** (IR33 regression; not live MagicMirror+NAS-off on mm2)                                                        |
+| Automatic NAS recovery                       | **Pass** (scheduler unit path; not live mm2)                                                                           |
+| Full 30-scenario controller+frontend E2E     | **Pass (synthetic)** – S01–S30 + FE01–FE05; see [E2E_SCENARIO_MATRIX.md](E2E_SCENARIO_MATRIX.md). Live mm2 still open. |
+| 10k/50k/100k scale                           | **Partial** – 10k simulation exists; 50k/100k not newly measured on Pi                                                 |
+| Existing 22 GB cache keys                    | **Preserved** (`thumbnail_<id>_<space>`, `original_<id>_<space>`)                                                      |
+| No real NAS / no mm2 deploy / no git push    | **Honored**                                                                                                            |
 
 ## Open acceptance criteria (must not be waved into “Gate 3 success”)
 
 1. **IR30** – 46 stale unit tests (`SlideshowController`, `ImageProcessor`, `ModuleController`, `SynologyPhotosClient`).
 2. **IR11** – Operator mapping of productive build to development baseline.
 3. **F23** – **Fixed** (RC WP3) – metadata mutation queue + concurrent save regression.
-4. **Full 30 E2E scenarios** + ModuleController ACK integration.
+4. **Full 30 E2E scenarios** – **Fixed (synthetic, RC WP4)**; live mm2 socket still open.
 5. **Raspberry Pi** write amplification, heap, and SD wear measurements.
 6. **Live Synology** validation (explicitly out of scope here; FakeSynologyNas only).
 7. **Rollup + `npm ci` + `npm run test:report`** green gate before Gate 4.
