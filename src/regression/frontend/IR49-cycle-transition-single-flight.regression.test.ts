@@ -24,12 +24,26 @@ const NS = 'ir49';
 
 describe('[IR49] cycle transition single-flight', () => {
   let dir: string;
+  const controllers: SlideshowController[] = [];
 
   beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ir49-'));
   });
 
   afterEach(() => {
+    for (const controller of controllers) {
+      const anyCtrl = controller as unknown as {
+        timerManager: {
+          stopSlideshowTimer: () => void;
+          stopRefreshTimer: () => void;
+        };
+        ackTimer: NodeJS.Timeout | null;
+      };
+      anyCtrl.timerManager.stopSlideshowTimer();
+      anyCtrl.timerManager.stopRefreshTimer();
+      if (anyCtrl.ackTimer) clearTimeout(anyCtrl.ackTimer);
+    }
+    controllers.length = 0;
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
@@ -38,6 +52,7 @@ describe('[IR49] cycle transition single-flight', () => {
     const controller = new SlideshowController((name) => {
       notifications.push(name);
     });
+    controllers.push(controller);
     const snap: CatalogSnapshot = {
       schemaVersion: 1,
       fingerprint: 'fp-2',

@@ -45,12 +45,31 @@ const endPage: PageOutcome = { kind: 'end', rawCount: 0 };
 
 describe('[IR48] successful empty catalog', () => {
   let dir: string;
+  const controllers: SlideshowController[] = [];
 
   beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ir48-'));
   });
 
   afterEach(() => {
+    for (const controller of controllers) {
+      const anyCtrl = controller as unknown as {
+        timerManager: {
+          stopSlideshowTimer: () => void;
+          stopRefreshTimer: () => void;
+        };
+        ackTimer: NodeJS.Timeout | null;
+        catalogRefreshTimer: NodeJS.Timeout | null;
+        nasRecoveryTimer: NodeJS.Timeout | null;
+      };
+      anyCtrl.timerManager.stopSlideshowTimer();
+      anyCtrl.timerManager.stopRefreshTimer();
+      if (anyCtrl.ackTimer) clearTimeout(anyCtrl.ackTimer);
+      if (anyCtrl.catalogRefreshTimer)
+        clearInterval(anyCtrl.catalogRefreshTimer);
+      if (anyCtrl.nasRecoveryTimer) clearTimeout(anyCtrl.nasRecoveryTimer);
+    }
+    controllers.length = 0;
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
@@ -69,6 +88,7 @@ describe('[IR48] successful empty catalog', () => {
     const controller = new SlideshowController((name) => {
       notifications.push(name);
     });
+    controllers.push(controller);
     let phaseIndex = 0;
     let callsInPhase = 0;
     const client = {
