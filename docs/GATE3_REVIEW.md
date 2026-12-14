@@ -7,14 +7,15 @@
 
 ## Commits (Gate 3 packages)
 
-| Package | Commit               | Scope                                        |
-| ------- | -------------------- | -------------------------------------------- |
-| A       | `41df05e`            | IR32/34/35/36/45 persistence + isolation     |
-| B       | `2bba71a`            | IR33/37/38/39/40/44 offline + controller     |
-| C       | `c7d7034`            | IR17/22/41 catalog + deterministic order     |
-| D       | `2b790f7`            | IR42/43 + F11/F21/F22/F24/F27                |
-| E       | `12ce3ec`            | Controller E2E + ImageListManager IR30 slice |
-| F       | _(this docs commit)_ | Review / deployment / migration docs         |
+| Package | Commit        | Scope                                           |
+| ------- | ------------- | ----------------------------------------------- |
+| A       | `41df05e`     | IR32/34/35/36/45 persistence + isolation        |
+| B       | `2bba71a`     | IR33/37/38/39/40/44 offline + controller        |
+| C       | `c7d7034`     | IR17/22/41 catalog + deterministic order        |
+| D       | `2b790f7`     | IR42/43 + F11/F21/F22/F24/F27                   |
+| E       | `12ce3ec`     | Controller E2E + ImageListManager IR30 slice    |
+| F       | `26591bb`     | Review / deployment / migration docs            |
+| +       | _(follow-up)_ | New-photo priority + default 1h catalog refresh |
 
 ## Independently reproduced items – status
 

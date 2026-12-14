@@ -4,8 +4,9 @@ All notable changes to MMM-SynPhotoSlideshow are documented in this file.
 
 ## Unreleased – Reliable Playback (Gate 3, branch `feature/reliable-playback`)
 
-### Fixed / added (Gate 3 packages A–E)
+### Fixed / added (Gate 3 packages A–E + new-photo priority)
 
+- Configurable new-photo playback (`NEW_PHOTO_PLAYBACK_MODE` / `NEW_PHOTO_INTERLEAVE_INTERVAL`); default 1h catalog refresh with defer-on-in-flight; `CATALOG_REFRESH_INTERVAL=0` disables
 - Source-bound journal replay; fail-event retry restore; reconcile preserves persistent fields
 - Account/share/instance source fingerprints; per-instance data dirs with legacy flat `data/` compat
 - Cache-first image load without NAS; NAS recovery scheduler; empty-start catalog bootstrap

@@ -89,6 +89,10 @@ interface PlaybackState {
 
 `RANDOMIZE_IMAGE_ORDER=false` (IR41) keeps ascending `synologyId` order across start, restore, catalog refresh/reconcile, and cycle transitions (not only first initialization).
 
+`CATALOG_REFRESH_INTERVAL` defaults to `3600000` (1h); `0` disables. Deferred refresh retries after ACK/FAILED when a tick hits `displayInFlight`.
+
+`NEW_PHOTO_PLAYBACK_MODE` (`random` | `priority` | `interleave`) and `NEW_PHOTO_INTERLEAVE_INTERVAL` control how PhotoKeys first seen on a **successful** catalog refresh enter the current cycle. Initial catalog build does not mark the full set as newcomers; `newcomerKeys` are persisted in `PlaybackState`.
+
 ## Ownership
 
 See `.cursor/rules/agent-file-ownership.mdc` and `.cursor/agents/*.md`.

@@ -126,6 +126,9 @@ export default class SlideshowController {
   /** True once a catalog-backed cycle has started playback */
   private playbackStarted = false;
 
+  /** Catalog refresh requested while displayInFlight – retry after ACK/FAILED */
+  private catalogRefreshDeferred = false;
+
   constructor(notificationCallback: NotificationCallback) {
     this.notificationCallback = notificationCallback;
     this.imageListManager = new ImageListManager();
@@ -268,7 +271,9 @@ export default class SlideshowController {
     this.catalogService.setSourceFingerprint(this.sourceFingerprint);
     this.playbackEngine = new PlaybackEngine({
       // IR26/IR41: deterministic synologyId order when randomize is false
-      deterministicOrder: config.randomizeImageOrder === false
+      deterministicOrder: config.randomizeImageOrder === false,
+      newPhotoMode: config.newPhotoPlaybackMode,
+      interleaveInterval: config.newPhotoInterleaveInterval
     });
 
     migrateLegacyTrackers(
@@ -398,16 +403,26 @@ export default class SlideshowController {
       clearInterval(this.catalogRefreshTimer);
       this.catalogRefreshTimer = null;
     }
+    // Explicit 0 disables; undefined should already be defaulted to 1h in ConfigLoader
     let interval = config.catalogRefreshInterval ?? 0;
     if ((!interval || interval <= 0) && forceRecovery) {
       interval = DEFAULT_EMPTY_CATALOG_RETRY_MS;
     }
     if (!interval || interval <= 0) {
+      Log.info('Catalog refresh disabled (CATALOG_REFRESH_INTERVAL=0)');
       return;
     }
+    Log.info(`Catalog refresh scheduled every ${interval}ms`);
     this.catalogRefreshTimer = setInterval(() => {
       void this.refreshCatalog(config);
     }, interval);
+  }
+
+  private flushDeferredCatalogRefresh(): void {
+    if (!this.catalogRefreshDeferred || !this.config) return;
+    this.catalogRefreshDeferred = false;
+    Log.info('Running deferred catalog refresh');
+    void this.refreshCatalog(this.config);
   }
 
   private async refreshCatalog(config: ModuleConfig): Promise<void> {
@@ -419,7 +434,8 @@ export default class SlideshowController {
         return;
       }
       if (this.displayInFlight) {
-        Log.debug('Catalog refresh deferred – display in flight');
+        this.catalogRefreshDeferred = true;
+        Log.debug('Catalog refresh deferred – display in flight (will retry)');
         return;
       }
       this.catalogScanInFlight = true;
@@ -602,6 +618,7 @@ export default class SlideshowController {
     }
 
     this.logPlaybackDiagnostics();
+    this.flushDeferredCatalogRefresh();
 
     if (this.playbackEngine.isCycleComplete()) {
       Log.info('Playback cycle complete – starting next cycle');
@@ -673,6 +690,7 @@ export default class SlideshowController {
     this.displayInFlight = false;
     this.activeDisplayToken = null;
     this.activeDisplayKey = null;
+    this.flushDeferredCatalogRefresh();
 
     const isGlobal =
       failure.reason === 'download-failed' ||

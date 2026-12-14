@@ -29,7 +29,18 @@ export interface ModuleConfig {
   synologyPageSize?: number;
   /** Optional hard catalog cap; 0 = unlimited */
   synologyCatalogLimit?: number;
+  /**
+   * Periodic catalog re-scan interval (ms). Default 3600000 (1h).
+   * Explicit `0` disables automatic refresh.
+   */
   catalogRefreshInterval?: number;
+  /**
+   * How newcomers from a successful refresh enter the current cycle:
+   * `random` | `priority` | `interleave` (default).
+   */
+  newPhotoPlaybackMode?: 'random' | 'priority' | 'interleave';
+  /** For `interleave` / priority fairness: every Nth auto-display (default 5) */
+  newPhotoInterleaveInterval?: number;
   playbackStateEnabled?: boolean;
   playbackDiagnosticsEnabled?: boolean;
   playbackAckTimeout?: number;

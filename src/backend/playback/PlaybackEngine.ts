@@ -6,9 +6,12 @@
 import {
   DEFAULT_HISTORY_LIMIT,
   DEFAULT_MAX_RETRIES,
+  DEFAULT_NEW_PHOTO_INTERLEAVE_INTERVAL,
+  DEFAULT_NEW_PHOTO_PLAYBACK_MODE,
   PLAYBACK_STATE_SCHEMA,
   type CatalogEntry,
   type CatalogSnapshot,
+  type NewPhotoPlaybackMode,
   type PlaybackCounters,
   type PlaybackState,
   type PhotoKey,
@@ -103,6 +106,10 @@ export default class PlaybackEngine {
   /** IR41 – when true, pending follows ascending synologyId (not shuffle) */
   private readonly deterministicOrder: boolean;
 
+  private readonly newPhotoMode: NewPhotoPlaybackMode;
+
+  private readonly interleaveInterval: number;
+
   private catalog = new Map<PhotoKey, CatalogEntry>();
 
   private state: PlaybackState = emptyState('');
@@ -113,12 +120,19 @@ export default class PlaybackEngine {
       maxRetries?: number;
       historyLimit?: number;
       deterministicOrder?: boolean;
+      newPhotoMode?: NewPhotoPlaybackMode;
+      interleaveInterval?: number;
     } = {}
   ) {
     this.rng = options.rng ?? defaultRng;
     this.maxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES;
     this.historyLimit = options.historyLimit ?? DEFAULT_HISTORY_LIMIT;
     this.deterministicOrder = options.deterministicOrder === true;
+    this.newPhotoMode = options.newPhotoMode ?? DEFAULT_NEW_PHOTO_PLAYBACK_MODE;
+    this.interleaveInterval = Math.max(
+      1,
+      options.interleaveInterval ?? DEFAULT_NEW_PHOTO_INTERLEAVE_INTERVAL
+    );
   }
 
   /** Order catalog keys for a new bag (IR26 / IR41). */
@@ -166,9 +180,13 @@ export default class PlaybackEngine {
   startNewCycle(snapshot: CatalogSnapshot): PlaybackState {
     this.catalog = new Map(snapshot.entries.map((e) => [e.key, e]));
     const pending = this.orderKeys(snapshot.entries.map((e) => e.key));
+    // Initial catalog build – never classify all photos as newcomers
     this.state = {
       ...emptyState(snapshot.fingerprint, 1),
-      pending
+      pending,
+      newcomerKeys: [],
+      autoDisplayCount: 0,
+      consecutiveNewcomerDisplays: 0
     };
     return this.state;
   }
@@ -186,8 +204,9 @@ export default class PlaybackEngine {
   /**
    * Reconcile playback with a new catalog (IR05).
    * - Same fingerprint: keep state.
-   * - New keys: insert into pending at random positions (not before in-flight).
+   * - New keys: integrate per NEW_PHOTO_PLAYBACK_MODE (not on initial empty prior).
    * - Removed keys: drop from pending/retries; leave displayed history intact.
+   * - cycleId / journal / diagnostics preserved (IR36).
    */
   reconcile(snapshot: CatalogSnapshot, state?: PlaybackState): PlaybackState {
     const current = state ?? this.state;
@@ -217,36 +236,34 @@ export default class PlaybackEngine {
       (k) => catalogKeys.has(k) && !displayedSet.has(k) && !quarantined[k]
     );
     const pendingSet = new Set(pending);
-    const newcomers = snapshot.entries
+    const freshKeys = snapshot.entries
       .map((e) => e.key)
       .filter(
         (k) => !displayedSet.has(k) && !pendingSet.has(k) && !quarantined[k]
       );
 
-    if (this.deterministicOrder) {
-      // IR41 – append newcomers in stable synologyId order at end of pending
-      pending = [...pending, ...this.orderKeys(newcomers)];
-    } else {
-      for (const key of newcomers) {
-        const insertAt =
-          this.state.inFlight && pending.length > 0
-            ? 1 + Math.floor(this.rng() * pending.length)
-            : Math.floor(this.rng() * (pending.length + 1));
-        pending = [
-          ...pending.slice(0, insertAt),
-          key,
-          ...pending.slice(insertAt)
-        ];
-      }
-    }
+    // Initial catalog / empty prior: full bag, do NOT mark all keys as newcomers
+    const isInitialRebuild =
+      !current.fingerprint ||
+      (displayed.length === 0 &&
+        pending.length === 0 &&
+        Object.keys(quarantined).length === 0 &&
+        (current.completedCycles ?? 0) === 0);
 
-    // Brand-new fingerprint with empty prior → full reorder
-    if (
-      current.fingerprint !== snapshot.fingerprint &&
-      displayed.length === 0 &&
-      Object.keys(quarantined).length === 0
-    ) {
+    let newcomerKeys = (current.newcomerKeys ?? []).filter(
+      (k) => catalogKeys.has(k) && !displayedSet.has(k) && !quarantined[k]
+    );
+
+    if (isInitialRebuild) {
       pending = this.orderKeys([...catalogKeys]);
+      newcomerKeys = [];
+    } else if (freshKeys.length > 0) {
+      newcomerKeys = [...new Set([...newcomerKeys, ...freshKeys])];
+      pending = this.insertNewcomers(
+        pending,
+        freshKeys,
+        Boolean(current.inFlight)
+      );
     }
 
     // IR36 – preserve source/journal/diagnostics; only catalog-derived fields change
@@ -269,23 +286,108 @@ export default class PlaybackEngine {
       unexpectedRepeats: current.unexpectedRepeats,
       manualReshows: current.manualReshows,
       failedDisplays: current.failedDisplays,
-      completedCycles: current.completedCycles
+      completedCycles: current.completedCycles,
+      newcomerKeys,
+      autoDisplayCount: current.autoDisplayCount ?? 0,
+      consecutiveNewcomerDisplays: current.consecutiveNewcomerDisplays ?? 0
     };
     return this.state;
   }
 
+  /**
+   * Place fresh keys into pending according to new-photo mode.
+   * Never re-adds displayed keys (caller filters). Avoids parking all
+   * newcomers permanently ahead of older pending (priority uses selection
+   * fairness in beginDisplay).
+   */
+  private insertNewcomers(
+    pending: PhotoKey[],
+    freshKeys: PhotoKey[],
+    hasInFlight: boolean
+  ): PhotoKey[] {
+    const ordered = this.deterministicOrder
+      ? this.orderKeys(freshKeys)
+      : [...freshKeys];
+
+    if (this.newPhotoMode === 'priority') {
+      // Prefer next, but keep existing pending after the newcomer block
+      const minIndex = hasInFlight && pending.length > 0 ? 1 : 0;
+      return [
+        ...pending.slice(0, minIndex),
+        ...ordered,
+        ...pending.slice(minIndex)
+      ];
+    }
+
+    if (this.newPhotoMode === 'interleave') {
+      // Selection picks every Nth; keep regular order, append newcomers
+      return [...pending, ...ordered];
+    }
+
+    // random – scatter into pending (not before in-flight head)
+    let next = [...pending];
+    for (const key of ordered) {
+      const insertAt =
+        hasInFlight && next.length > 0
+          ? 1 + Math.floor(this.rng() * next.length)
+          : Math.floor(this.rng() * (next.length + 1));
+      next = [...next.slice(0, insertAt), key, ...next.slice(insertAt)];
+    }
+    return next;
+  }
+
   /** Peek next pending key without consuming */
   peekNext(): PhotoKey | null {
-    return this.state.pending[0] ?? null;
+    return this.selectNextKey();
+  }
+
+  /**
+   * Choose next pending key using new-photo mode (interleave / priority / FIFO).
+   */
+  private selectNextKey(): PhotoKey | null {
+    const { pending } = this.state;
+    if (pending.length === 0) return null;
+    const newcomers = new Set(this.state.newcomerKeys ?? []);
+    if (newcomers.size === 0) return pending[0];
+
+    const firstNew = (): PhotoKey | undefined =>
+      pending.find((k) => newcomers.has(k));
+    const firstOld = (): PhotoKey | undefined =>
+      pending.find((k) => !newcomers.has(k));
+
+    if (this.newPhotoMode === 'interleave') {
+      const nextCount = (this.state.autoDisplayCount ?? 0) + 1;
+      if (nextCount % this.interleaveInterval === 0) {
+        return firstNew() ?? pending[0];
+      }
+      return firstOld() ?? firstNew() ?? pending[0];
+    }
+
+    if (this.newPhotoMode === 'priority') {
+      const consecutive = this.state.consecutiveNewcomerDisplays ?? 0;
+      // Fairness: after N consecutive newcomers, serve one older pending
+      if (consecutive >= this.interleaveInterval && firstOld()) {
+        return firstOld()!;
+      }
+      return firstNew() ?? pending[0];
+    }
+
+    return pending[0];
   }
 
   beginDisplay(token: string): PhotoKey | null {
     if (this.state.inFlight) return this.state.inFlight.key;
-    const [key] = this.state.pending;
+    const key = this.selectNextKey();
     if (!key) return null;
+    const isNewcomer = (this.state.newcomerKeys ?? []).includes(key);
+    const autoDisplayCount = (this.state.autoDisplayCount ?? 0) + 1;
     this.state = {
       ...this.state,
-      inFlight: { key, token, startedAt: Date.now() }
+      inFlight: { key, token, startedAt: Date.now() },
+      autoDisplayCount,
+      consecutiveNewcomerDisplays: isNewcomer
+        ? (this.state.consecutiveNewcomerDisplays ?? 0) + 1
+        : 0
     };
     return key;
   }
@@ -309,6 +411,9 @@ export default class PlaybackEngine {
     const history = [...this.state.history, key].slice(-this.historyLimit);
     const retries = { ...this.state.retries };
     delete retries[key];
+    const newcomerKeys = (this.state.newcomerKeys ?? []).filter(
+      (k) => k !== key
+    );
     this.state = {
       ...this.state,
       pending,
@@ -317,7 +422,8 @@ export default class PlaybackEngine {
       lastDisplayed: key,
       history,
       inFlight: undefined,
-      unexpectedRepeats
+      unexpectedRepeats,
+      newcomerKeys
     };
     return this.state;
   }
@@ -406,7 +512,10 @@ export default class PlaybackEngine {
       unexpectedRepeats: 0,
       manualReshows: 0,
       failedDisplays: 0,
-      completedCycles: (this.state.completedCycles ?? 0) + 1
+      completedCycles: (this.state.completedCycles ?? 0) + 1,
+      newcomerKeys: [],
+      autoDisplayCount: 0,
+      consecutiveNewcomerDisplays: 0
     };
     return this.state;
   }

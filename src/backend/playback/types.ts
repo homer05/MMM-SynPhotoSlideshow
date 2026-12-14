@@ -130,7 +130,24 @@ export interface PlaybackState {
   failedDisplays?: number;
   /** Completed full cycles since install (IR18) */
   completedCycles?: number;
+  /**
+   * PhotoKeys discovered by a successful catalog refresh that still await
+   * display in the current cycle (new-photo priority). Not set on initial
+   * catalog build.
+   */
+  newcomerKeys?: PhotoKey[];
+  /** Auto-displays in cycle (for interleave every Nth) */
+  autoDisplayCount?: number;
+  /** Consecutive newcomer auto-displays (priority fairness) */
+  consecutiveNewcomerDisplays?: number;
 }
+
+export type NewPhotoPlaybackMode = 'random' | 'priority' | 'interleave';
+
+export const DEFAULT_CATALOG_REFRESH_INTERVAL_MS = 3_600_000;
+export const DEFAULT_NEW_PHOTO_PLAYBACK_MODE: NewPhotoPlaybackMode =
+  'interleave';
+export const DEFAULT_NEW_PHOTO_INTERLEAVE_INTERVAL = 5;
 
 export interface PlaybackCounters {
   catalogTotal: number;

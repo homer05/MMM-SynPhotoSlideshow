@@ -152,6 +152,16 @@ Keep your credentials secure by using environment variables:
 
 **Note:** Environment variables override values in `config.js`, so you can mix both methods. See `.env.example` for all 20+ available variables.
 
+#### Catalog refresh & new photo priority
+
+| Variable                        | Default        | Meaning                                                                                                                                               |
+| ------------------------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CATALOG_REFRESH_INTERVAL`      | `3600000` (1h) | Periodic Synology re-scan. Set `0` to disable. Refresh due during an in-flight display is deferred and retried after ACK/FAILED.                      |
+| `NEW_PHOTO_PLAYBACK_MODE`       | `interleave`   | How photos discovered on a **successful** refresh enter the **current** cycle: `random`, `priority`, or `interleave`.                                 |
+| `NEW_PHOTO_INTERLEAVE_INTERVAL` | `5`            | For `interleave`, every Nth auto-display is a newcomer while any remain. Also used as fairness spacing in `priority` so older pending is not starved. |
+
+Initial catalog build does **not** treat the whole library as “new”. Failed/incomplete scans do not invent newcomers. Newcomer keys are persisted in playback state across restarts.
+
 #### Troubleshooting .env Loading
 
 If your .env file isn't being loaded, check the logs for:

@@ -8,6 +8,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import Log from './Logger';
 import type { ModuleConfig } from '../types';
+import {
+  DEFAULT_CATALOG_REFRESH_INTERVAL_MS,
+  DEFAULT_NEW_PHOTO_INTERLEAVE_INTERVAL,
+  DEFAULT_NEW_PHOTO_PLAYBACK_MODE
+} from './playback/types';
 
 class ConfigLoader {
   /**
@@ -238,11 +243,7 @@ class ConfigLoader {
       'SYNOLOGY_CATALOG_LIMIT',
       'synologyCatalogLimit'
     );
-    this.setIntFromEnv(
-      merged,
-      'CATALOG_REFRESH_INTERVAL',
-      'catalogRefreshInterval'
-    );
+    this.applyCatalogRefreshAndNewPhotoEnv(merged);
     this.setBoolFromEnv(
       merged,
       'PLAYBACK_STATE_ENABLED',
@@ -262,6 +263,47 @@ class ConfigLoader {
     );
 
     return merged as ModuleConfig;
+  }
+
+  /** Gate 3 – catalog refresh defaults + new-photo priority env */
+  private static applyCatalogRefreshAndNewPhotoEnv(
+    merged: Partial<ModuleConfig>
+  ): void {
+    this.setIntFromEnv(
+      merged,
+      'CATALOG_REFRESH_INTERVAL',
+      'catalogRefreshInterval'
+    );
+    if (merged.catalogRefreshInterval === undefined) {
+      merged.catalogRefreshInterval = DEFAULT_CATALOG_REFRESH_INTERVAL_MS;
+    }
+    this.setStringFromEnv(
+      merged,
+      'NEW_PHOTO_PLAYBACK_MODE',
+      'newPhotoPlaybackMode'
+    );
+    if (merged.newPhotoPlaybackMode) {
+      const mode = String(merged.newPhotoPlaybackMode).toLowerCase();
+      if (mode === 'random' || mode === 'priority' || mode === 'interleave') {
+        merged.newPhotoPlaybackMode = mode;
+      } else {
+        merged.newPhotoPlaybackMode = DEFAULT_NEW_PHOTO_PLAYBACK_MODE;
+      }
+    } else {
+      merged.newPhotoPlaybackMode = DEFAULT_NEW_PHOTO_PLAYBACK_MODE;
+    }
+    this.setIntFromEnv(
+      merged,
+      'NEW_PHOTO_INTERLEAVE_INTERVAL',
+      'newPhotoInterleaveInterval'
+    );
+    if (
+      merged.newPhotoInterleaveInterval === undefined ||
+      !Number.isFinite(merged.newPhotoInterleaveInterval) ||
+      (merged.newPhotoInterleaveInterval as number) < 1
+    ) {
+      merged.newPhotoInterleaveInterval = DEFAULT_NEW_PHOTO_INTERLEAVE_INTERVAL;
+    }
   }
 
   /**
