@@ -86,12 +86,16 @@ const mockMemoryMonitor = {
   onCleanupNeeded: jest.fn()
 };
 
-const mockConfigLoader = ConfigLoader as jest.Mocked<typeof ConfigLoader>;
 /** Unit tests exercise the legacy gather/getNext path (playbackStateEnabled=false). */
-mockConfigLoader.initialize = jest.fn((config: Partial<ModuleConfig>) => ({
-  playbackStateEnabled: false,
-  ...config
-})) as typeof ConfigLoader.initialize;
+(
+  ConfigLoader as unknown as {
+    initialize: (config: Partial<ModuleConfig>) => ModuleConfig;
+  }
+).initialize = (config: Partial<ModuleConfig>) =>
+  ({
+    playbackStateEnabled: false,
+    ...config
+  }) as ModuleConfig;
 
 (ImageListManager as jest.Mock).mockImplementation(() => mockImageListManager);
 (TimerManager as jest.Mock).mockImplementation(() => mockTimerManager);

@@ -46,28 +46,28 @@
 
 | Criterion                                    | Result                                                                                                                 |
 | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `npm ci` successful                          | **Not re-verified in Gate 3** – Gate 2 lockfile sync assumed; operator should re-run                                   |
+| `npm ci` successful                          | **Pass** (RC WP5) – 982 packages                                                                                       |
 | TypeScript build                             | **Pass** (`tsc --noEmit`)                                                                                              |
-| Rollup build                                 | **Not re-run in Package F** – required before Gate 4                                                                   |
-| Full green mandatory suite                   | **Fail** – 46 known legacy failures remain                                                                             |
+| Rollup build                                 | **Pass** (RC WP5) – `node_helper.js` / module bundle                                                                   |
+| Full green mandatory suite                   | **Pass** (RC WP5) – 80 suites / 696 tests; known-test-failures=0                                                       |
 | Independently reproduced P0s IR32–IR41,17,22 | **Pass** (unit/regression)                                                                                             |
 | No cross-source journal                      | **Pass** (IR32)                                                                                                        |
 | Offline cache playback                       | **Pass** (IR33 regression; not live MagicMirror+NAS-off on mm2)                                                        |
 | Automatic NAS recovery                       | **Pass** (scheduler unit path; not live mm2)                                                                           |
 | Full 30-scenario controller+frontend E2E     | **Pass (synthetic)** – S01–S30 + FE01–FE05; see [E2E_SCENARIO_MATRIX.md](E2E_SCENARIO_MATRIX.md). Live mm2 still open. |
-| 10k/50k/100k scale                           | **Partial** – 10k simulation exists; 50k/100k not newly measured on Pi                                                 |
+| 10k/50k/100k scale                           | **Partial** – synthetic S22–S30 + Gate21 10k FS; Pi SD/heap still open                                                 |
 | Existing 22 GB cache keys                    | **Preserved** (`thumbnail_<id>_<space>`, `original_<id>_<space>`)                                                      |
 | No real NAS / no mm2 deploy / no git push    | **Honored**                                                                                                            |
 
 ## Open acceptance criteria (must not be waved into “Gate 3 success”)
 
-1. **IR30** – 46 stale unit tests (`SlideshowController`, `ImageProcessor`, `ModuleController`, `SynologyPhotosClient`).
+1. **IR30** – **Fixed** (RC WP1).
 2. **IR11** – Operator mapping of productive build to development baseline.
-3. **F23** – **Fixed** (RC WP3) – metadata mutation queue + concurrent save regression.
+3. **F23** – **Fixed** (RC WP3).
 4. **Full 30 E2E scenarios** – **Fixed (synthetic, RC WP4)**; live mm2 socket still open.
 5. **Raspberry Pi** write amplification, heap, and SD wear measurements.
 6. **Live Synology** validation (explicitly out of scope here; FakeSynologyNas only).
-7. **Rollup + `npm ci` + `npm run test:report`** green gate before Gate 4.
+7. **Rollup + `npm ci` + `npm run test:report`** – **Pass** (RC WP5).
 
 ## Safety
 

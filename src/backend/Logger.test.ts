@@ -272,7 +272,7 @@ describe('Logger', () => {
     it('should handle multiple log levels in sequence', () => {
       // Set log level to debug so debug messages are actually logged
       Logger.setLogLevel('debug');
-      
+
       Logger.info('Info message');
       Logger.warn('Warning message');
       Logger.error('Error message');
@@ -332,8 +332,11 @@ describe('Logger', () => {
       const longMessage = 'A'.repeat(1000);
       Logger.info(longMessage);
 
+      // F27 – long non-image payloads are truncated before MagiMirror logging
       expect(mockMagicMirrorLogger.info).toHaveBeenCalledWith(
-        `[MMM-SynPhotoSlideshow] ${longMessage}`
+        expect.stringMatching(
+          /^\[MMM-SynPhotoSlideshow] A{120}…\[redacted long payload]$/u
+        )
       );
     });
 

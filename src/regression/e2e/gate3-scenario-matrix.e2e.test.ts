@@ -180,8 +180,6 @@ describe('Gate 3 E2E scenario matrix (controller/store)', () => {
     const stateA: PlaybackState = {
       schemaVersion: 1,
       fingerprint: 'fp',
-      scannedAt: 1,
-      sourceNs: NS,
       sourceFingerprint: 'source-A',
       cycleId: 1,
       pending: [key, makePhotoKey(NS, 0, 2)],
@@ -189,9 +187,7 @@ describe('Gate 3 E2E scenario matrix (controller/store)', () => {
       retries: {},
       quarantined: {},
       history: [],
-      journalWatermark: 0,
-      entries: snap([1, 2]).entries,
-      stats: []
+      journalWatermark: 0
     };
     await store.save(stateA);
     stateA.displayed = [key];
