@@ -5,6 +5,7 @@
  */
 
 import FileSystem from 'node:fs';
+import * as path from 'node:path';
 import Log from './Logger';
 import type { ModuleConfig, PhotoItem } from '../types';
 
@@ -19,8 +20,15 @@ class ImageListManager {
 
   private currentBatchOffset: number = 0; // Track current batch offset for pagination
 
-  private readonly trackerFilePath =
-    'modules/MMM-SynPhotoSlideshow/filesShownTracker.txt';
+  private readonly trackerFilePath: string;
+
+  constructor() {
+    // Use absolute path relative to module directory (same location as photo_metadata.json)
+    // Two levels up from compiled JS location (dist/backend -> dist -> module root)
+    const moduleDir = path.join(__dirname, '..', '..');
+    this.trackerFilePath = path.join(moduleDir, 'filesShownTracker.txt');
+    Log.debug(`Tracker file path: ${this.trackerFilePath}`);
+  }
 
   /**
    * Shuffle array randomly using Fisher-Yates algorithm
@@ -122,7 +130,13 @@ class ImageListManager {
       const filesShown = FileSystem.readFileSync(this.trackerFilePath, 'utf8');
       const listOfShownFiles = filesShown
         .split(/\r?\n/u)
-        .filter((line) => line.trim() !== '');
+        .filter((line: string) => line.trim() !== '')
+        .map((line: string) => {
+          // Handle both formats: "ID|path" and "path"
+          // Extract path (everything after | or the whole line if no |)
+          const parts = line.split('|');
+          return parts.length > 1 ? parts[1] : parts[0];
+        });
       Log.info(`Found ${listOfShownFiles.length} files in tracker`);
       return new Set(listOfShownFiles);
     } catch {
@@ -133,16 +147,60 @@ class ImageListManager {
 
   /**
    * Add an image to the shown tracker
+   * @param imgPath - Image path/filename
+   * @param synologyId - Optional Synology photo ID for better tracking
    */
-  addImageToShown(imgPath: string): void {
+  addImageToShown(imgPath: string, synologyId?: number): void {
     this.alreadyShownSet.add(imgPath);
 
-    if (FileSystem.existsSync(this.trackerFilePath)) {
-      FileSystem.appendFileSync(this.trackerFilePath, `${imgPath}\n`);
-    } else {
-      FileSystem.writeFileSync(this.trackerFilePath, `${imgPath}\n`, {
-        flag: 'wx'
-      });
+    try {
+      // Format: ID|path or just path if no ID
+      const trackerEntry = synologyId ? `${synologyId}|${imgPath}` : imgPath;
+
+      Log.debug(
+        `Attempting to add image to tracker: ${trackerEntry} (file: ${this.trackerFilePath})`
+      );
+
+      if (FileSystem.existsSync(this.trackerFilePath)) {
+        FileSystem.appendFileSync(this.trackerFilePath, `${trackerEntry}\n`);
+        Log.debug(`Successfully appended image to tracker: ${trackerEntry}`);
+      } else {
+        // Ensure directory exists before writing
+        const trackerDir = path.dirname(this.trackerFilePath);
+        try {
+          FileSystem.mkdirSync(trackerDir, { recursive: true });
+          Log.debug(`Created tracker directory: ${trackerDir}`);
+        } catch (error) {
+          // Directory might already exist, ignore error
+          Log.debug(
+            `Tracker directory already exists or error creating: ${(error as Error).message}`
+          );
+        }
+        FileSystem.writeFileSync(this.trackerFilePath, `${trackerEntry}\n`, {
+          flag: 'wx'
+        });
+        Log.debug(`Created tracker file and added image: ${trackerEntry}`);
+      }
+
+      // Verify the write was successful
+      if (FileSystem.existsSync(this.trackerFilePath)) {
+        const content = FileSystem.readFileSync(this.trackerFilePath, 'utf8');
+        if (
+          content.includes(imgPath) ||
+          (synologyId && content.includes(String(synologyId)))
+        ) {
+          Log.debug(`Verified: Image ${trackerEntry} is in tracker file`);
+        } else {
+          Log.warn(
+            `Warning: Image ${trackerEntry} was written but not found in tracker file content`
+          );
+        }
+      }
+    } catch (error) {
+      Log.error(
+        `Failed to write to tracker file ${this.trackerFilePath}: ${(error as Error).message}`
+      );
+      Log.error(`Error details: ${JSON.stringify(error)}`);
     }
   }
 
@@ -165,10 +223,13 @@ class ImageListManager {
    * @param config - Module configuration
    * @param isPreload - If true, store as next batch instead of replacing current list
    */
-  prepareImageList(images: PhotoItem[], config: ModuleConfig, isPreload: boolean = false): PhotoItem[] {
-    const targetList = isPreload ? [] : this.imageList;
+  prepareImageList(
+    images: PhotoItem[],
+    config: ModuleConfig,
+    isPreload: boolean = false
+  ): PhotoItem[] {
     const workingList = [...images];
-    
+
     // Load shown images tracker if needed
     if (config.showAllImagesBeforeRestart) {
       this.alreadyShownSet = this.readShownImagesTracker();
@@ -218,7 +279,7 @@ class ImageListManager {
       Log.info(`Preloaded next batch with ${finalImageList.length} images`);
       return finalImageList;
     }
-    
+
     this.imageList = finalImageList;
     this.index = 0;
 
@@ -290,7 +351,9 @@ class ImageListManager {
    */
   switchToNextBatch(): void {
     if (this.nextBatchList.length > 0) {
-      Log.info(`Switching to preloaded batch with ${this.nextBatchList.length} images`);
+      Log.info(
+        `Switching to preloaded batch with ${this.nextBatchList.length} images`
+      );
       this.imageList = this.nextBatchList;
       this.nextBatchList = [];
       this.index = 0;

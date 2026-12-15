@@ -13,7 +13,12 @@ import ExifExtractor, { type ExifMetadata } from './ExifExtractor';
 
 interface SynologyClient {
   downloadPhoto: (url: string) => Promise<Buffer | null>;
-  downloadOriginalPhoto?: (photoId: number, spaceId: number | null, filePath?: string, personId?: number) => Promise<Buffer | null>;
+  downloadOriginalPhoto?: (
+    photoId: number,
+    spaceId: number | null,
+    filePath?: string,
+    personId?: number
+  ) => Promise<Buffer | null>;
 }
 
 class ImageProcessor {
@@ -30,10 +35,8 @@ class ImageProcessor {
     this.config = config;
     this.imageCache = imageCache;
     this.exifExtractor = new ExifExtractor();
-    // Initialize metadata file path (outside cache directory)
-    if (config.imageCachePath) {
-      this.exifExtractor.initializeMetadataFile(config.imageCachePath);
-    }
+    // F22 – always initialize metadata DB path (cache dir or module default)
+    this.exifExtractor.initializeMetadataFile(config.imageCachePath);
   }
 
   /**
@@ -41,10 +44,13 @@ class ImageProcessor {
    */
   private async extractMetadataAsync(imagePath: string): Promise<void> {
     try {
-      const metadata = await this.exifExtractor.extractAndSaveMetadata(imagePath);
+      const metadata =
+        await this.exifExtractor.extractAndSaveMetadata(imagePath);
       if (metadata) {
         if (metadata.captureDate) {
-          Log.debug(`Extracted capture date from thumbnail: ${metadata.captureDate}`);
+          Log.debug(
+            `Extracted capture date from thumbnail: ${metadata.captureDate}`
+          );
         }
         if (metadata.latitude !== undefined) {
           Log.debug(`Extracted location from thumbnail: ${metadata.location}`);
@@ -83,15 +89,19 @@ class ImageProcessor {
         .toBuffer();
 
       const dataUrl = `data:image/jpg;base64,${buffer.toString('base64')}`;
-      
+
       // Try to extract metadata from original file
       let metadata: ExifMetadata | undefined;
       try {
-        metadata = (await this.exifExtractor.extractAndSaveMetadata(inputPath)) || undefined;
+        metadata =
+          (await this.exifExtractor.extractAndSaveMetadata(inputPath)) ||
+          undefined;
       } catch (error) {
-        Log.debug(`Failed to extract metadata from ${inputPath}: ${(error as Error).message}`);
+        Log.debug(
+          `Failed to extract metadata from ${inputPath}: ${(error as Error).message}`
+        );
       }
-      
+
       callback(dataUrl, metadata);
       Log.log('Resizing complete');
     } catch (err) {
@@ -112,15 +122,19 @@ class ImageProcessor {
     try {
       const buffer = await fsPromises.readFile(filepath);
       const dataUrl = `data:image/${ext};base64,${buffer.toString('base64')}`;
-      
+
       // Try to extract metadata from file
       let metadata: ExifMetadata | undefined;
       try {
-        metadata = (await this.exifExtractor.extractAndSaveMetadata(filepath)) || undefined;
+        metadata =
+          (await this.exifExtractor.extractAndSaveMetadata(filepath)) ||
+          undefined;
       } catch (error) {
-        Log.debug(`Failed to extract metadata from ${filepath}: ${(error as Error).message}`);
+        Log.debug(
+          `Failed to extract metadata from ${filepath}: ${(error as Error).message}`
+        );
       }
-      
+
       callback(dataUrl, metadata);
       Log.log('File read complete');
     } catch (err) {
@@ -132,7 +146,9 @@ class ImageProcessor {
   /**
    * Download and process Synology image
    * Stores original file in cache, returns data URL for frontend
+   * Legacy path retained for miss/fallback; complexity deferred (Gate 3 cache-first).
    */
+  /* eslint-disable max-lines-per-function, complexity, max-statements, max-depth -- legacy download path */
   private async downloadSynologyImage(
     imageUrl: string,
     synologyClient: SynologyClient,
@@ -143,7 +159,11 @@ class ImageProcessor {
     try {
       if (this.imageCache && this.config.enableImageCache) {
         // Use consistent cache key based on synologyId and spaceId
-        const cachedPath = await this.imageCache.get(imageUrl, synologyId, spaceId);
+        const cachedPath = await this.imageCache.get(
+          imageUrl,
+          synologyId,
+          spaceId
+        );
 
         if (cachedPath) {
           Log.debug('Serving image from cache');
@@ -153,70 +173,125 @@ class ImageProcessor {
             const ext = cachedPath.split('.').pop()?.toLowerCase() || 'jpeg';
             const mimeType = ext === 'jpg' || ext === 'jpeg' ? 'jpeg' : ext;
             const base64 = buffer.toString('base64');
-            
+
             // Try to load metadata from centralized database first (no original file needed)
             let metadata: ExifMetadata | undefined;
             if (synologyId !== undefined) {
               try {
                 // Check if metadata exists in centralized database
-                metadata = (await this.exifExtractor.loadMetadataFromDatabase(synologyId, spaceId ?? null)) || undefined;
+                metadata =
+                  (await this.exifExtractor.loadMetadataFromDatabase(
+                    synologyId,
+                    spaceId ?? null
+                  )) || undefined;
                 if (metadata) {
-                  Log.debug(`Loaded metadata from centralized database for photo ${synologyId}`);
-                  
+                  Log.debug(
+                    `Loaded metadata from centralized database for photo ${synologyId}`
+                  );
+
                   // Check if address data is missing and trigger geocoding if needed (with rate limiting)
                   if (metadata.location && !metadata.FullAddress) {
-                    Log.debug(`Photo ${synologyId} has location but no address, triggering geocoding (will respect 5-second rate limit)`);
-                    void this.exifExtractor.checkAndLogGeocodingUrl(synologyId, spaceId ?? null, metadata.location);
+                    Log.debug(
+                      `Photo ${synologyId} has location but no address, triggering geocoding (will respect 5-second rate limit)`
+                    );
+                    void this.exifExtractor.checkAndLogGeocodingUrl(
+                      synologyId,
+                      spaceId ?? null,
+                      metadata.location
+                    );
                   }
                 } else {
                   // No metadata in database, need to download original file to extract metadata
-                  Log.debug(`No metadata in database for photo ${synologyId}, need to download original file`);
-                  
+                  Log.debug(
+                    `No metadata in database for photo ${synologyId}, need to download original file`
+                  );
+
                   if (this.imageCache && synologyClient.downloadOriginalPhoto) {
                     try {
                       const originalCacheKey = `original_${synologyId}_${spaceId || 0}`;
-                      Log.debug(`Looking for original file cache with key: ${originalCacheKey}`);
-                      let originalCachedPath = await this.imageCache.get(originalCacheKey, synologyId, spaceId);
-                      
+                      Log.debug(
+                        `Looking for original file cache with key: ${originalCacheKey}`
+                      );
+                      let originalCachedPath = await this.imageCache.get(
+                        originalCacheKey,
+                        synologyId,
+                        spaceId
+                      );
+
                       // If original not in cache, try to download it
                       if (!originalCachedPath) {
-                        Log.debug(`Original file not in cache, attempting to download...`);
+                        Log.debug(
+                          `Original file not in cache, attempting to download...`
+                        );
                         try {
-                          const originalBuffer = await synologyClient.downloadOriginalPhoto(synologyId, spaceId ?? null);
+                          const originalBuffer =
+                            await synologyClient.downloadOriginalPhoto(
+                              synologyId,
+                              spaceId ?? null
+                            );
                           if (originalBuffer) {
                             // Determine file extension from buffer or default
-                            let fileExtension = '.heic'; // Default for Synology Photos
-                            originalCachedPath = await this.imageCache.set(originalCacheKey, originalBuffer, fileExtension, synologyId, spaceId);
+                            const fileExtension = '.heic'; // Default for Synology Photos
+                            originalCachedPath = await this.imageCache.set(
+                              originalCacheKey,
+                              originalBuffer,
+                              fileExtension,
+                              synologyId,
+                              spaceId
+                            );
                             if (originalCachedPath) {
-                              Log.debug(`Downloaded and cached original file: ${originalCachedPath}`);
+                              Log.debug(
+                                `Downloaded and cached original file: ${originalCachedPath}`
+                              );
                             }
                           }
                         } catch (error) {
-                          Log.debug(`Failed to download original file: ${(error as Error).message}`);
+                          Log.debug(
+                            `Failed to download original file: ${(error as Error).message}`
+                          );
                         }
                       }
-                      
+
                       if (originalCachedPath) {
-                        Log.debug(`Extracting metadata from original file: ${originalCachedPath}`);
+                        Log.debug(
+                          `Extracting metadata from original file: ${originalCachedPath}`
+                        );
                         // Extract metadata from original file
-                        metadata = (await this.exifExtractor.extractAndSaveMetadata(originalCachedPath)) || undefined;
+                        metadata =
+                          (await this.exifExtractor.extractAndSaveMetadata(
+                            originalCachedPath
+                          )) || undefined;
                         if (metadata) {
-                          Log.debug(`Successfully extracted metadata from original file`);
+                          Log.debug(
+                            `Successfully extracted metadata from original file`
+                          );
                           // Save to centralized metadata database
-                          await this.exifExtractor.savePhotoMetadata(synologyId, spaceId ?? null, metadata);
+                          await this.exifExtractor.savePhotoMetadata(
+                            synologyId,
+                            spaceId ?? null,
+                            metadata
+                          );
                         } else {
-                          Log.debug(`Failed to extract metadata from original file`);
+                          Log.debug(
+                            `Failed to extract metadata from original file`
+                          );
                         }
                       } else {
-                        Log.debug(`Original file not available for metadata extraction (key: ${originalCacheKey})`);
+                        Log.debug(
+                          `Original file not available for metadata extraction (key: ${originalCacheKey})`
+                        );
                       }
                     } catch (error) {
-                      Log.debug(`Failed to load metadata from original file: ${(error as Error).message}`);
+                      Log.debug(
+                        `Failed to load metadata from original file: ${(error as Error).message}`
+                      );
                     }
                   }
                 }
               } catch (error) {
-                Log.debug(`Failed to load metadata from database: ${(error as Error).message}`);
+                Log.debug(
+                  `Failed to load metadata from database: ${(error as Error).message}`
+                );
               }
             } else {
               if (synologyId === undefined) {
@@ -226,10 +301,10 @@ class ImageProcessor {
                 Log.debug(`Image cache not available for metadata lookup`);
               }
             }
-            
+
             // Note: We NEVER use thumbnail metadata - only original file metadata
             // If no metadata is available from original, we return undefined
-            
+
             callback(`data:image/${mimeType};base64,${base64}`, metadata);
             return;
           } catch (error) {
@@ -259,70 +334,131 @@ class ImageProcessor {
         let metadata: ExifMetadata | undefined;
         if (this.imageCache && this.config.enableImageCache) {
           // Use consistent cache key based on synologyId and spaceId
-          const cachedPath = await this.imageCache.set(imageUrl, imageBuffer, fileExtension, synologyId, spaceId);
-          
+          await this.imageCache.set(
+            imageUrl,
+            imageBuffer,
+            fileExtension,
+            synologyId,
+            spaceId
+          );
+
           // Try to load metadata from centralized database first (no original file needed)
           if (synologyId !== undefined) {
             try {
               // Check if metadata exists in centralized database
-              metadata = (await this.exifExtractor.loadMetadataFromDatabase(synologyId, spaceId ?? null)) || undefined;
+              metadata =
+                (await this.exifExtractor.loadMetadataFromDatabase(
+                  synologyId,
+                  spaceId ?? null
+                )) || undefined;
               if (metadata) {
-                Log.debug(`Loaded metadata from centralized database for photo ${synologyId}`);
-                
+                Log.debug(
+                  `Loaded metadata from centralized database for photo ${synologyId}`
+                );
+
                 // Check if address data is missing and trigger geocoding if needed (with rate limiting)
                 if (metadata.location && !metadata.FullAddress) {
-                  Log.debug(`Photo ${synologyId} has location but no address, triggering geocoding (will respect 5-second rate limit)`);
-                  void this.exifExtractor.checkAndLogGeocodingUrl(synologyId, spaceId ?? null, metadata.location);
+                  Log.debug(
+                    `Photo ${synologyId} has location but no address, triggering geocoding (will respect 5-second rate limit)`
+                  );
+                  void this.exifExtractor.checkAndLogGeocodingUrl(
+                    synologyId,
+                    spaceId ?? null,
+                    metadata.location
+                  );
                 }
               } else {
                 // No metadata in database, need to download original file to extract metadata
-                Log.debug(`No metadata in database for photo ${synologyId}, need to download original file`);
-                
+                Log.debug(
+                  `No metadata in database for photo ${synologyId}, need to download original file`
+                );
+
                 if (synologyClient.downloadOriginalPhoto) {
                   try {
                     const originalCacheKey = `original_${synologyId}_${spaceId || 0}`;
-                    Log.debug(`Looking for original file cache with key: ${originalCacheKey}`);
-                    let originalCachedPath = await this.imageCache.get(originalCacheKey, synologyId, spaceId);
-                    
+                    Log.debug(
+                      `Looking for original file cache with key: ${originalCacheKey}`
+                    );
+                    let originalCachedPath = await this.imageCache.get(
+                      originalCacheKey,
+                      synologyId,
+                      spaceId
+                    );
+
                     // If original not in cache, try to download it
                     if (!originalCachedPath) {
-                      Log.debug(`Original file not in cache, attempting to download...`);
+                      Log.debug(
+                        `Original file not in cache, attempting to download...`
+                      );
                       try {
-                        const originalBuffer = await synologyClient.downloadOriginalPhoto(synologyId, spaceId ?? null);
+                        const originalBuffer =
+                          await synologyClient.downloadOriginalPhoto(
+                            synologyId,
+                            spaceId ?? null
+                          );
                         if (originalBuffer) {
                           // Determine file extension from buffer or default
-                          let originalFileExtension = '.heic'; // Default for Synology Photos
-                          originalCachedPath = await this.imageCache.set(originalCacheKey, originalBuffer, originalFileExtension, synologyId, spaceId);
+                          const originalFileExtension = '.heic'; // Default for Synology Photos
+                          originalCachedPath = await this.imageCache.set(
+                            originalCacheKey,
+                            originalBuffer,
+                            originalFileExtension,
+                            synologyId,
+                            spaceId
+                          );
                           if (originalCachedPath) {
-                            Log.debug(`Downloaded and cached original file: ${originalCachedPath}`);
+                            Log.debug(
+                              `Downloaded and cached original file: ${originalCachedPath}`
+                            );
                           }
                         }
                       } catch (error) {
-                        Log.debug(`Failed to download original file: ${(error as Error).message}`);
+                        Log.debug(
+                          `Failed to download original file: ${(error as Error).message}`
+                        );
                       }
                     }
-                    
+
                     if (originalCachedPath) {
-                      Log.debug(`Extracting metadata from original file: ${originalCachedPath}`);
+                      Log.debug(
+                        `Extracting metadata from original file: ${originalCachedPath}`
+                      );
                       // Extract metadata from original file
-                      metadata = (await this.exifExtractor.extractAndSaveMetadata(originalCachedPath)) || undefined;
+                      metadata =
+                        (await this.exifExtractor.extractAndSaveMetadata(
+                          originalCachedPath
+                        )) || undefined;
                       if (metadata) {
-                        Log.debug(`Successfully extracted metadata from original file`);
+                        Log.debug(
+                          `Successfully extracted metadata from original file`
+                        );
                         // Save to centralized metadata database
-                        await this.exifExtractor.savePhotoMetadata(synologyId, spaceId ?? null, metadata);
+                        await this.exifExtractor.savePhotoMetadata(
+                          synologyId,
+                          spaceId ?? null,
+                          metadata
+                        );
                       } else {
-                        Log.debug(`Failed to extract metadata from original file`);
+                        Log.debug(
+                          `Failed to extract metadata from original file`
+                        );
                       }
                     } else {
-                      Log.debug(`Original file not available for metadata extraction (key: ${originalCacheKey})`);
+                      Log.debug(
+                        `Original file not available for metadata extraction (key: ${originalCacheKey})`
+                      );
                     }
                   } catch (error) {
-                    Log.debug(`Failed to load metadata from original file: ${(error as Error).message}`);
+                    Log.debug(
+                      `Failed to load metadata from original file: ${(error as Error).message}`
+                    );
                   }
                 }
               }
             } catch (error) {
-              Log.debug(`Failed to load metadata from database: ${(error as Error).message}`);
+              Log.debug(
+                `Failed to load metadata from database: ${(error as Error).message}`
+              );
             }
           }
         }
@@ -345,9 +481,57 @@ class ImageProcessor {
       callback(null);
     }
   }
+  /* eslint-enable max-lines-per-function, complexity, max-statements, max-depth */
 
   /**
-   * Read and process image file
+   * IR33 – serve a local cache hit as a data URL without requiring NAS.
+   */
+  private async tryServeCacheHit(
+    imageUrl: string | null,
+    synologyId: number | undefined,
+    spaceId: number | null | undefined,
+    callback: (data: string | null, metadata?: ExifMetadata) => void
+  ): Promise<boolean> {
+    if (
+      !this.imageCache ||
+      !this.config.enableImageCache ||
+      synologyId === undefined
+    ) {
+      return false;
+    }
+    const cacheId = imageUrl || `thumbnail_${synologyId}_${spaceId || 0}`;
+    const cachedPath = await this.imageCache.get(cacheId, synologyId, spaceId);
+    if (!cachedPath) return false;
+
+    Log.debug(`Cache-first hit for photo ${synologyId} (offline-capable)`);
+    try {
+      const buffer = await fsPromises.readFile(cachedPath);
+      const ext = cachedPath.split('.').pop()?.toLowerCase() || 'jpeg';
+      const mimeType = ext === 'jpg' || ext === 'jpeg' ? 'jpeg' : ext;
+      const dataUrl = `data:image/${mimeType};base64,${buffer.toString('base64')}`;
+      let metadata: ExifMetadata | undefined;
+      try {
+        metadata =
+          (await this.exifExtractor.loadMetadataFromDatabase(
+            synologyId,
+            spaceId ?? null
+          )) || undefined;
+      } catch {
+        metadata = undefined;
+      }
+      callback(dataUrl, metadata);
+      return true;
+    } catch (error) {
+      Log.warn(
+        `Cache-first read failed for ${synologyId}: ${(error as Error).message}`
+      );
+      return false;
+    }
+  }
+
+  /**
+   * Read and process image file.
+   * IR33: cache-first – try local cache before requiring Synology.
    */
   async readFile(
     filepath: string,
@@ -357,8 +541,24 @@ class ImageProcessor {
     synologyId?: number,
     spaceId?: number | null
   ): Promise<void> {
+    if (await this.tryServeCacheHit(imageUrl, synologyId, spaceId, callback)) {
+      return;
+    }
+
     if (imageUrl && synologyClient) {
-      await this.downloadSynologyImage(imageUrl, synologyClient, callback, synologyId, spaceId);
+      await this.downloadSynologyImage(
+        imageUrl,
+        synologyClient,
+        callback,
+        synologyId,
+        spaceId
+      );
+      return;
+    }
+
+    if (synologyId !== undefined && !synologyClient) {
+      Log.warn(`Cache miss for photo ${synologyId} and Synology unavailable`);
+      callback(null);
       return;
     }
 

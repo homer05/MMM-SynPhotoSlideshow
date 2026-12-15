@@ -14,20 +14,6 @@ import type SynologyManager from './SynologyManager';
 import TimerManager from './TimerManager';
 import ExifExtractor from './ExifExtractor';
 
-interface SynologyClient {
-  downloadPhoto: (url: string) => Promise<Buffer | null>;
-  downloadOriginalPhoto: (
-    photoId: number,
-    spaceId: number | null,
-    filePath?: string,
-    personId?: number
-  ) => Promise<Buffer | null>;
-  getExifMetadata?: (
-    photoId: number,
-    spaceId: number | null
-  ) => Promise<Record<string, unknown> | null>;
-}
-
 class BackgroundDownloader {
   private readonly config: ModuleConfig;
 
@@ -72,8 +58,7 @@ class BackgroundDownloader {
       return;
     }
 
-    const interval =
-      this.config.backgroundDownloadInterval || 60 * 60 * 1000; // Default: 1 hour
+    const interval = this.config.backgroundDownloadInterval || 60 * 60 * 1000; // Default: 1 hour
 
     Log.info(
       `Starting background downloader with interval: ${interval / 1000 / 60} minutes`
@@ -140,21 +125,29 @@ class BackgroundDownloader {
         if (!image.synologyId) {
           skippedNoId++;
           Log.debug(
-            `Skipping image without synologyId: ${image.path} (has url: ${!!image.url})`
+            `Skipping image without synologyId: ${image.path} (has url: ${Boolean(image.url)})`
           );
           continue; // Skip images without synologyId
         }
 
         // Check if original file is already cached
         const originalCacheKey = `original_${image.synologyId}_${image.spaceId || 0}`;
-        const cachedPath = await this.imageCache.get(originalCacheKey, image.synologyId, image.spaceId);
+        const cachedPath = await this.imageCache.get(
+          originalCacheKey,
+          image.synologyId,
+          image.spaceId
+        );
 
         if (!cachedPath) {
           imagesToDownload.push(image);
-          Log.debug(`Will download original: ${image.path} (synologyId: ${image.synologyId}, spaceId: ${image.spaceId || 0})`);
+          Log.debug(
+            `Will download original: ${image.path} (synologyId: ${image.synologyId}, spaceId: ${image.spaceId || 0})`
+          );
         } else {
           alreadyCached++;
-          Log.debug(`Original already cached: ${image.path} (key: ${originalCacheKey})`);
+          Log.debug(
+            `Original already cached: ${image.path} (key: ${originalCacheKey})`
+          );
         }
       }
 
@@ -181,9 +174,7 @@ class BackgroundDownloader {
       // Download images in background (with delay to avoid overload)
       await this.downloadImages(imagesToDownload);
     } catch (error) {
-      Log.error(
-        `Error checking for new images: ${(error as Error).message}`
-      );
+      Log.error(`Error checking for new images: ${(error as Error).message}`);
     } finally {
       this.isDownloading = false;
     }
@@ -236,18 +227,26 @@ class BackgroundDownloader {
 
           // Use synologyId as cache key for original files
           const cacheKey = `original_${image.synologyId}_${image.spaceId || 0}`;
-          const cachedPath = await this.imageCache.set(cacheKey, imageBuffer, fileExtension, image.synologyId, image.spaceId);
+          const cachedPath = await this.imageCache.set(
+            cacheKey,
+            imageBuffer,
+            fileExtension,
+            image.synologyId,
+            image.spaceId
+          );
           this.downloadedImageIds.add(cacheKey);
 
           const sizeMB = (imageBuffer.length / 1024 / 1024).toFixed(2);
           Log.info(
             `Background downloaded and cached original: ${image.path} (${sizeMB}MB)`
           );
-          
+
           // Extract EXIF metadata from cached local file using exiftool-vendored
           if (cachedPath) {
             try {
-              Log.debug(`Extracting EXIF metadata from cached original: ${cachedPath}`);
+              Log.debug(
+                `Extracting EXIF metadata from cached original: ${cachedPath}`
+              );
               // Check if file exists
               try {
                 await fsPromises.access(cachedPath);
@@ -255,10 +254,13 @@ class BackgroundDownloader {
               } catch {
                 Log.warn(`Original file does not exist: ${cachedPath}`);
               }
-              
-              const metadata = await this.exifExtractor.extractAndSaveMetadata(cachedPath);
+
+              const metadata =
+                await this.exifExtractor.extractAndSaveMetadata(cachedPath);
               if (metadata) {
-                Log.debug(`Successfully extracted metadata from file for ${image.path}`);
+                Log.debug(
+                  `Successfully extracted metadata from file for ${image.path}`
+                );
                 if (metadata.captureDate) {
                   Log.debug(`  Capture date: ${metadata.captureDate}`);
                 }
@@ -270,7 +272,11 @@ class BackgroundDownloader {
                 }
                 // Save to centralized metadata database (if new photo)
                 if (image.synologyId !== undefined) {
-                  await this.exifExtractor.savePhotoMetadata(image.synologyId, image.spaceId ?? null, metadata);
+                  await this.exifExtractor.savePhotoMetadata(
+                    image.synologyId,
+                    image.spaceId ?? null,
+                    metadata
+                  );
                 }
               } else {
                 Log.debug(`No metadata extracted from ${cachedPath}`);
@@ -281,12 +287,16 @@ class BackgroundDownloader {
               );
             }
           } else {
-            Log.warn(`No cached path available for metadata extraction: ${image.path} (cacheKey: original_${image.synologyId}_${image.spaceId || 0})`);
+            Log.warn(
+              `No cached path available for metadata extraction: ${image.path} (cacheKey: original_${image.synologyId}_${image.spaceId || 0})`
+            );
           }
         } else if (!imageBuffer) {
           // Original file downloads are not available due to API permissions
           // This is expected behavior - we continue with thumbnails which are successfully cached
-          Log.debug(`Original file download not available for: ${image.path} (API permission restrictions). Using thumbnail instead.`);
+          Log.debug(
+            `Original file download not available for: ${image.path} (API permission restrictions). Using thumbnail instead.`
+          );
         }
 
         // Rate limiting: wait between downloads
@@ -301,9 +311,7 @@ class BackgroundDownloader {
       }
     }
 
-    Log.info(
-      `Background download complete: ${images.length} images processed`
-    );
+    Log.info(`Background download complete: ${images.length} images processed`);
   }
 
   /**

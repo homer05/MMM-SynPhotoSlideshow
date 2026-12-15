@@ -757,7 +757,7 @@ RANDOMIZE_IMAGE_ORDER=true
 
    ```bash
    cd ~/MagicMirror/modules/
-   git clone https://github.com/spydersoft-consulting/MMM-SynPhotoSlideshow
+   git clone https://github.com/homer05/MMM-SynPhotoSlideshow.git
    cd MMM-SynPhotoSlideshow
    ```
 
@@ -1064,8 +1064,8 @@ For issues and questions:
 
 1. Check this documentation
 2. Review MagicMirror logs
-3. Check GitHub Issues for similar problems
-4. Open a new GitHub Issue with:
+3. Check [Issues](https://github.com/homer05/MMM-SynPhotoSlideshow/issues) for similar problems
+4. Open a new issue on that repository with:
    - Your configuration (remove sensitive data)
    - MagicMirror logs
    - Steps to reproduce

@@ -446,7 +446,9 @@ describe('UIBuilder', () => {
       builder.updateImageInfo(imageInfoDiv, imageInfo, '2025-11-09', translate);
 
       // Date is formatted from UTC to CET, so check for formatted date parts
-      expect(imageInfoDiv.innerHTML).toMatch(/\d{1,2}\.\s*\w+\s*\d{4}/);
+      expect(imageInfoDiv.innerHTML).toMatch(
+        /[0-9]{1,2}\.\s*[A-Za-z0-9_]+\s*[0-9]{4}/u
+      );
     });
 
     it('should not display date when metadata is missing', () => {
@@ -536,7 +538,9 @@ describe('UIBuilder', () => {
       const countIndex = content.indexOf('3 of 10');
       const nameIndex = content.indexOf('sunset.jpg');
       // Date is formatted, so check for formatted date parts instead
-      const dateIndex = content.search(/\d{1,2}\.\s*\w+\s*\d{4}/);
+      const dateIndex = content.search(
+        /[0-9]{1,2}\.\s*[A-Za-z0-9_]+\s*[0-9]{4}/u
+      );
 
       expect(countIndex).toBeLessThan(nameIndex);
       expect(nameIndex).toBeLessThan(dateIndex);
@@ -561,7 +565,9 @@ describe('UIBuilder', () => {
       builder.updateImageInfo(imageInfoDiv, imageInfo, '2025-11-09', translate);
 
       // Date is formatted, so check for formatted date parts
-      expect(imageInfoDiv.innerHTML).toMatch(/\d{1,2}\.\s*\w+\s*\d{4}/);
+      expect(imageInfoDiv.innerHTML).toMatch(
+        /[0-9]{1,2}\.\s*[A-Za-z0-9_]+\s*[0-9]{4}/u
+      );
     });
 
     it('should handle empty imageInfo array', () => {
@@ -627,7 +633,9 @@ describe('UIBuilder', () => {
 
       expect(infoDiv.innerHTML).toContain('Picture Information');
       // Date is formatted, so check for formatted date parts
-      expect(infoDiv.innerHTML).toMatch(/\d{1,2}\.\s*\w+\s*\d{4}/);
+      expect(infoDiv.innerHTML).toMatch(
+        /[0-9]{1,2}\.\s*[A-Za-z0-9_]+\s*[0-9]{4}/u
+      );
       expect(infoDiv.innerHTML).toContain('sunset.jpg');
       expect(infoDiv.innerHTML).toContain('7 of 25');
     });

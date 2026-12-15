@@ -1,0 +1,9 @@
+{
+  "description": "Known failing legacy tests (Gate 3 Release Closure WP1). Cleared – IR30 resolved.",
+  "generatedFrom": "output/gate0/jest-baseline.json",
+  "baselineCommit": "068543d",
+  "clearedAtCommit": "pending-wp1",
+  "preExistingAtCommit": "aebe039 had 46 of these 49 failures (all except ImageListManager.test.ts)",
+  "count": 0,
+  "failures": []
+}

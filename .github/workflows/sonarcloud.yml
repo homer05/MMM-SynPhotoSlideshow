@@ -1,36 +1,17 @@
+# Disabled until a SonarCloud project for github.com/homer05/MMM-SynPhotoSlideshow
+# is created and SONAR_TOKEN / sonar-project.properties are configured for that org.
+# Re-enable by restoring the previous push/pull_request triggers.
 name: SonarCloud Analysis
 
 on:
-  push:
-    branches:
-      - main
-  pull_request:
-    types: [opened, synchronize, reopened]
+  workflow_dispatch:
 
 jobs:
-  sonarcloud:
-    name: SonarCloud Scan
+  sonarcloud-disabled:
+    name: SonarCloud disabled
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0 # Shallow clones should be disabled for better analysis
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '20.x'
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Run tests with coverage
-        run: npm run test:coverage
-
-      - name: SonarCloud Scan
-        uses: SonarSource/sonarqube-scan-action@fd88b7d7ccbaefd23d8f36f73b59db7a3d246602
-        env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+      - name: Skip until project exists
+        run: |
+          echo "SonarCloud is disabled for this fork."
+          echo "Create a SonarCloud project for homer05/MMM-SynPhotoSlideshow before re-enabling."

@@ -1,0 +1,28 @@
+﻿# Keep private / generated / bulky paths out of Agent, Tab and @-mentions.
+# Terminal and MCP tools are not affected. See also .gitignore.
+
+.env
+.image-cache/
+data/
+node_modules/
+output/
+coverage/
+photo_metadata.json
+photo_metadata.json.backup
+photo_metadata.json.tmp
+image_display_debug.log
+filesShownTracker.txt
+**/filesShownTracker.txt
+playback-state.json
+playback-journal.log
+catalog.json
+MMM-SynPhotoSlideshow.js
+node_helper.js
+SynPhotoSlideshow.css
+*.heic
+*.HEIC
+*.jpg
+*.jpeg
+*.png
+!transparent1080p.png
+!screenshots/**

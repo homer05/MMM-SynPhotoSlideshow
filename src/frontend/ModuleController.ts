@@ -67,6 +67,9 @@ export default class ModuleController {
 
   private savedIndex: number | null = null;
 
+  /** Active display token – supersedes prior in-flight loads (IR23 / IR29) */
+  private activeDisplayToken: string | undefined;
+
   private readonly callbacks: NotificationCallbacks;
 
   private readonly Log: LoggerInterface;
@@ -120,13 +123,13 @@ export default class ModuleController {
 
     this.imagesDiv = document.createElement('div');
     this.imagesDiv.className = 'images';
-    
+
     // Apply fixed frame class to images container if enabled
     if (this.config.useFixedFrame) {
       this.imagesDiv.classList.add('fixed-frame');
       this.applyFixedFramePosition(this.imagesDiv);
     }
-    
+
     wrapper.appendChild(this.imagesDiv);
 
     // Add gradients INSIDE imagesDiv so they layer properly
@@ -397,60 +400,114 @@ export default class ModuleController {
       this.playingVideo = false;
     }
 
+    // IR23 / IR29: supersede any previous in-flight display
+    this.activeDisplayToken = imageinfo.token;
+
     this.Log.log(
-      '[MMM-SynPhotoSlideshow] Creating image element, src:',
-      imageinfo.data
+      '[MMM-SynPhotoSlideshow] Creating image element, src length:',
+      typeof imageinfo.data === 'string' ? imageinfo.data.length : 0
     );
     const image = new Image();
+    if (!imageinfo.data) {
+      this.callbacks.sendSocketNotification(
+        'BACKGROUNDSLIDESHOW_IMAGE_FAILED',
+        {
+          token: imageinfo.token,
+          key: imageinfo.key,
+          path: imageinfo.path,
+          reason: 'empty-data'
+        }
+      );
+      return;
+    }
+
     image.onload = () => {
       this.handleImageLoad(image, imageinfo);
     };
 
-    image.onerror = (error) => {
+    image.onerror = () => {
+      if (
+        imageinfo.token &&
+        this.activeDisplayToken &&
+        imageinfo.token !== this.activeDisplayToken
+      ) {
+        return;
+      }
       this.Log.error(
-        '[MMM-SynPhotoSlideshow] Image failed to load:',
-        imageinfo.data,
-        error
+        `[MMM-SynPhotoSlideshow] Image failed to load: ${imageinfo.path}`
       );
-      this.Log.error(
-        `[MMM-SynPhotoSlideshow] Image failed to load: ${imageinfo.data}`
+      this.callbacks.sendSocketNotification(
+        'BACKGROUNDSLIDESHOW_IMAGE_FAILED',
+        {
+          token: imageinfo.token,
+          key: imageinfo.key,
+          path: imageinfo.path,
+          reason: 'load-error'
+        }
       );
     };
 
     image.src = imageinfo.data;
-    this.Log.log('[MMM-SynPhotoSlideshow] Image src set to:', imageinfo.data);
-    this.callbacks.sendSocketNotification('BACKGROUNDSLIDESHOW_IMAGE_UPDATED', {
-      url: imageinfo.path
-    });
   }
 
   /**
    * Handle image load event
    */
+  // eslint-disable-next-line max-lines-per-function -- DOM + ACK path kept together for IR23 clarity
   private handleImageLoad(image: HTMLImageElement, imageinfo: ImageInfo): void {
+    // IR23 / IR29: ignore superseded loads
+    if (
+      imageinfo.token &&
+      this.activeDisplayToken &&
+      imageinfo.token !== this.activeDisplayToken
+    ) {
+      this.Log.debug(
+        '[MMM-SynPhotoSlideshow] Ignoring stale image load for superseded token'
+      );
+      return;
+    }
+
     this.Log.log(
       '[MMM-SynPhotoSlideshow] Image loaded successfully',
       image.width,
       'x',
       image.height
     );
-    
+
+    // IR23: cannot ACK without a live container
+    if (!this.imagesDiv) {
+      this.callbacks.sendSocketNotification(
+        'BACKGROUNDSLIDESHOW_IMAGE_FAILED',
+        {
+          token: imageinfo.token,
+          key: imageinfo.key,
+          path: imageinfo.path,
+          reason: 'missing-dom-container'
+        }
+      );
+      return;
+    }
+
     // Destroy Leaflet maps in old transition divs BEFORE cleanupOldImages removes them
     // This prevents memory leaks from Leaflet map instances
     if (this.imagesDiv && this.uiBuilder) {
-      const oldTransitionDivs = Array.from(this.imagesDiv.children) as HTMLElement[];
+      const oldTransitionDivs = Array.from(
+        this.imagesDiv.children
+      ) as HTMLElement[];
       for (const oldDiv of oldTransitionDivs) {
         const oldMap = oldDiv.querySelector('.map-container') as HTMLElement;
         if (oldMap) {
           this.uiBuilder.destroyMap(oldMap);
         }
-        const oldWorldMap = oldDiv.querySelector('.world-map-container') as HTMLElement;
+        const oldWorldMap = oldDiv.querySelector(
+          '.world-map-container'
+        ) as HTMLElement;
         if (oldWorldMap) {
           this.uiBuilder.destroyMap(oldWorldMap);
         }
       }
     }
-    
+
     // Clean up old images
     if (this.imagesDiv && this.transitionHandler) {
       this.transitionHandler.cleanupOldImages(this.imagesDiv);
@@ -501,7 +558,7 @@ export default class ModuleController {
     }, 0);
 
     transitionDiv.appendChild(imageDiv);
-    
+
     // Add image info div to the current transition div if enabled
     if (this.config.showImageInfo && this.uiBuilder) {
       // Create maps if location string is available from photo_metadata.json
@@ -509,22 +566,44 @@ export default class ModuleController {
         // Create detailed map (right side, with zoom)
         this.uiBuilder.createMapDiv(transitionDiv, imageinfo.metadata.location);
         // Create world map (left side, no zoom)
-        this.uiBuilder.createWorldMapDiv(transitionDiv, imageinfo.metadata.location);
+        this.uiBuilder.createWorldMapDiv(
+          transitionDiv,
+          imageinfo.metadata.location
+        );
       }
-      
+
       // Create new info div for this image
       this.imageInfoDiv = this.uiBuilder.createImageInfoDiv(transitionDiv);
-      
+
       // Update image info immediately with available metadata (before EXIF is loaded)
       this.updateImageInfo(imageinfo, '');
     }
-    
-    this.imagesDiv?.appendChild(transitionDiv);
+
+    this.imagesDiv.appendChild(transitionDiv);
+    if (!this.imagesDiv.contains(transitionDiv)) {
+      this.callbacks.sendSocketNotification(
+        'BACKGROUNDSLIDESHOW_IMAGE_FAILED',
+        {
+          token: imageinfo.token,
+          key: imageinfo.key,
+          path: imageinfo.path,
+          reason: 'dom-insert-failed'
+        }
+      );
+      return;
+    }
     this.Log.log('[MMM-SynPhotoSlideshow] Image appended to DOM');
     this.Log.log(
       '[MMM-SynPhotoSlideshow] imagesDiv children count:',
-      this.imagesDiv?.children.length
+      this.imagesDiv.children.length
     );
+
+    // Gate 2 / F08 / IR23: ACK only after onload + verified DOM insertion
+    this.callbacks.sendSocketNotification('BACKGROUNDSLIDESHOW_IMAGE_UPDATED', {
+      token: imageinfo.token,
+      key: imageinfo.key,
+      path: imageinfo.path
+    });
     this.Log.log('[MMM-SynPhotoSlideshow] imagesDiv styles:', {
       position: this.imagesDiv?.style.position,
       width: this.imagesDiv?.style.width,
@@ -608,7 +687,9 @@ export default class ModuleController {
     } else {
       // Backend manages slideshow - only send for explicit manual navigation
       // This should only happen via handleNext()/handlePrevious() which are called manually
-      this.Log.log('[MMM-SynPhotoSlideshow] updateImage called but backend manages slideshow - ignoring automatic request');
+      this.Log.log(
+        '[MMM-SynPhotoSlideshow] updateImage called but backend manages slideshow - ignoring automatic request'
+      );
     }
   }
 
@@ -655,7 +736,9 @@ export default class ModuleController {
    * so the frontend timer should not run to avoid conflicts.
    */
   resume(): void {
-    this.Log.log('[MMM-SynPhotoSlideshow] Frontend resume called - but backend manages slideshow, so timer is disabled');
+    this.Log.log(
+      '[MMM-SynPhotoSlideshow] Frontend resume called - but backend manages slideshow, so timer is disabled'
+    );
     this.suspend();
     // Do not start frontend timer - backend manages slideshow timing
     // Backend will send DISPLAY_IMAGE notifications automatically based on slideshowSpeed
@@ -717,7 +800,10 @@ export default class ModuleController {
    * Apply fixed frame styles to wrapper
    */
   private applyFixedFrameStyles(wrapper: HTMLElement): void {
-    wrapper.style.setProperty('--frame-background-color', this.config.frameBackgroundColor);
+    wrapper.style.setProperty(
+      '--frame-background-color',
+      this.config.frameBackgroundColor
+    );
   }
 
   /**

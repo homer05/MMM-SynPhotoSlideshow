@@ -14,19 +14,39 @@ class SynologyManager {
   private photos: PhotoItem[] = [];
 
   /**
+   * Ensure an authenticated client exists (reused across catalog scans).
+   */
+  async ensureClient(
+    config: ModuleConfig
+  ): Promise<SynologyPhotosClient | null> {
+    if (this.client) {
+      return this.client;
+    }
+    Log.info('Initializing Synology Photos client...');
+    this.client = new SynologyPhotosClient(config);
+    const authenticated = await this.client.authenticate();
+    if (!authenticated && !config.synologyShareToken) {
+      Log.error('Failed to authenticate with Synology');
+      this.client = null;
+      return null;
+    }
+    return this.client;
+  }
+
+  /**
    * Fetch photos from Synology Photos
    */
-  async fetchPhotos(config: ModuleConfig, offset: number = 0, checkForNewFirst: boolean = false): Promise<PhotoItem[]> {
+  async fetchPhotos(
+    config: ModuleConfig,
+    offset: number = 0,
+    checkForNewFirst: boolean = false
+  ): Promise<PhotoItem[]> {
     try {
-      Log.info('Initializing Synology Photos client...');
-
-      this.client = new SynologyPhotosClient(config);
-
-      const authenticated = await this.client.authenticate();
-      if (!authenticated && !config.synologyShareToken) {
-        Log.error('Failed to authenticate with Synology');
+      const client = await this.ensureClient(config);
+      if (!client) {
         return [];
       }
+      this.client = client;
 
       // Personal space album IDs (persons, concepts, geocoding) have priority over tags and regular albums
       const hasPersonalSpaceAlbums =
@@ -42,21 +62,24 @@ class SynologyManager {
         if (config.synologyConceptIds && config.synologyConceptIds.length > 0) {
           ids.push(`concepts: ${config.synologyConceptIds.join(', ')}`);
         }
-        if (config.synologyGeocodingIds && config.synologyGeocodingIds.length > 0) {
+        if (
+          config.synologyGeocodingIds &&
+          config.synologyGeocodingIds.length > 0
+        ) {
           ids.push(`geocoding: ${config.synologyGeocodingIds.join(', ')}`);
         }
         Log.info(`Using personal space albums: ${ids.join('; ')}`);
         // No need to find albums, IDs are used directly
-      } else if (config.synologyTagNames && config.synologyTagNames.length > 0) {
+      } else if (
+        config.synologyTagNames &&
+        config.synologyTagNames.length > 0
+      ) {
         const tagsFound = await this.client.findTags();
         if (!tagsFound) {
           Log.error('Failed to find Synology tags');
           return [];
         }
-      } else if (
-        config.synologyAlbumName &&
-        !config.synologyShareToken
-      ) {
+      } else if (config.synologyAlbumName && !config.synologyShareToken) {
         const albumFound = await this.client.findAlbum();
         if (!albumFound) {
           Log.error('Failed to find Synology album');

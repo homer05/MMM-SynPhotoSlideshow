@@ -204,7 +204,7 @@ describe('ImageProcessor', () => {
       ).resizeImage('/path/to/image.jpg', mockCallback);
 
       const expectedDataUrl = `data:image/jpg;base64,${testBuffer.toString('base64')}`;
-      expect(mockCallback).toHaveBeenCalledWith(expectedDataUrl);
+      expect(mockCallback).toHaveBeenCalledWith(expectedDataUrl, undefined);
     });
 
     it('should log completion', async () => {
@@ -292,7 +292,7 @@ describe('ImageProcessor', () => {
       ).readFileRaw('/path/to/image.png', mockCallback);
 
       const expectedDataUrl = `data:image/png;base64,${testBuffer.toString('base64')}`;
-      expect(mockCallback).toHaveBeenCalledWith(expectedDataUrl);
+      expect(mockCallback).toHaveBeenCalledWith(expectedDataUrl, undefined);
     });
 
     it('should create data URL with correct format', async () => {
@@ -309,7 +309,7 @@ describe('ImageProcessor', () => {
       ).readFileRaw('/path/to/image.jpg', mockCallback);
 
       const expectedDataUrl = `data:image/jpg;base64,${testBuffer.toString('base64')}`;
-      expect(mockCallback).toHaveBeenCalledWith(expectedDataUrl);
+      expect(mockCallback).toHaveBeenCalledWith(expectedDataUrl, undefined);
     });
 
     it('should log completion', async () => {
@@ -358,7 +358,8 @@ describe('ImageProcessor', () => {
       ).readFileRaw('/path/to/image.webp', mockCallback);
 
       expect(mockCallback).toHaveBeenCalledWith(
-        expect.stringContaining('data:image/webp;base64,')
+        expect.stringContaining('data:image/webp;base64,'),
+        undefined
       );
     });
   });
@@ -386,13 +387,19 @@ describe('ImageProcessor', () => {
         }
       ).downloadSynologyImage(imageUrl, mockSynologyClient, mockCallback);
 
-      expect(mockImageCache.get).toHaveBeenCalledWith(imageUrl);
+      expect(mockImageCache.get).toHaveBeenCalledWith(
+        imageUrl,
+        undefined,
+        undefined
+      );
     });
 
     it('should return cached image if available', async () => {
       const imageUrl = 'http://synology.local/photo/123';
-      const cachedData = 'data:image/jpeg;base64,cached123';
-      mockImageCache.get.mockResolvedValue(cachedData);
+      const cachedPath = '/cache/thumbnail_123_0.jpg';
+      const cachedBuffer = Buffer.from('cached-bytes');
+      mockImageCache.get.mockResolvedValue(cachedPath);
+      (fsPromises.readFile as jest.Mock).mockResolvedValue(cachedBuffer);
 
       await (
         processor as unknown as {
@@ -405,7 +412,10 @@ describe('ImageProcessor', () => {
       ).downloadSynologyImage(imageUrl, mockSynologyClient, mockCallback);
 
       expect(Log.debug).toHaveBeenCalledWith('Serving image from cache');
-      expect(mockCallback).toHaveBeenCalledWith(cachedData);
+      expect(mockCallback).toHaveBeenCalledWith(
+        `data:image/jpeg;base64,${cachedBuffer.toString('base64')}`,
+        undefined
+      );
       expect(mockSynologyClient.downloadPhoto).not.toHaveBeenCalled();
     });
 
@@ -485,7 +495,7 @@ describe('ImageProcessor', () => {
       ).downloadSynologyImage(imageUrl, mockSynologyClient, mockCallback);
 
       const expectedDataUrl = `data:image/jpeg;base64,${imageBuffer.toString('base64')}`;
-      expect(mockCallback).toHaveBeenCalledWith(expectedDataUrl);
+      expect(mockCallback).toHaveBeenCalledWith(expectedDataUrl, undefined);
     });
 
     it('should log download size', async () => {
@@ -525,10 +535,12 @@ describe('ImageProcessor', () => {
         }
       ).downloadSynologyImage(imageUrl, mockSynologyClient, mockCallback);
 
-      const expectedDataUrl = `data:image/jpeg;base64,${imageBuffer.toString('base64')}`;
       expect(mockImageCache.set).toHaveBeenCalledWith(
         imageUrl,
-        expectedDataUrl
+        imageBuffer,
+        '.jpg',
+        undefined,
+        undefined
       );
     });
 
@@ -728,7 +740,8 @@ describe('ImageProcessor', () => {
       expect(mockSharpInstance.resize).toHaveBeenCalled();
       expect(mockSharpInstance.jpeg).toHaveBeenCalled();
       expect(mockCallback).toHaveBeenCalledWith(
-        expect.stringContaining('data:image/jpg;base64,')
+        expect.stringContaining('data:image/jpg;base64,'),
+        undefined
       );
     });
 
@@ -742,7 +755,8 @@ describe('ImageProcessor', () => {
 
       expect(fsPromises.readFile).toHaveBeenCalledWith(filepath);
       expect(mockCallback).toHaveBeenCalledWith(
-        `data:image/jpg;base64,${testBuffer.toString('base64')}`
+        `data:image/jpg;base64,${testBuffer.toString('base64')}`,
+        undefined
       );
     });
 
@@ -763,14 +777,19 @@ describe('ImageProcessor', () => {
       );
 
       // Should check cache
-      expect(mockImageCache.get).toHaveBeenCalledWith(imageUrl);
+      expect(mockImageCache.get).toHaveBeenCalledWith(
+        imageUrl,
+        undefined,
+        undefined
+      );
       // Should download
       expect(mockSynologyClient.downloadPhoto).toHaveBeenCalledWith(imageUrl);
       // Should cache result
       expect(mockImageCache.set).toHaveBeenCalled();
       // Should callback with data
       expect(mockCallback).toHaveBeenCalledWith(
-        expect.stringContaining('data:image/jpeg;base64,')
+        expect.stringContaining('data:image/jpeg;base64,'),
+        undefined
       );
     });
 
@@ -779,8 +798,10 @@ describe('ImageProcessor', () => {
       const mockSynologyClient = {
         downloadPhoto: jest.fn()
       } as unknown as jest.Mocked<SynologyPhotosClient>;
-      const cachedData = 'data:image/jpeg;base64,cached123';
-      mockImageCache.get.mockResolvedValue(cachedData);
+      const cachedPath = '/cache/thumbnail_123_0.jpg';
+      const cachedBuffer = Buffer.from('cached-bytes');
+      mockImageCache.get.mockResolvedValue(cachedPath);
+      (fsPromises.readFile as jest.Mock).mockResolvedValue(cachedBuffer);
 
       await processor.readFile(
         '/dummy',
@@ -789,9 +810,16 @@ describe('ImageProcessor', () => {
         mockSynologyClient
       );
 
-      expect(mockImageCache.get).toHaveBeenCalledWith(imageUrl);
+      expect(mockImageCache.get).toHaveBeenCalledWith(
+        imageUrl,
+        undefined,
+        undefined
+      );
       expect(mockSynologyClient.downloadPhoto).not.toHaveBeenCalled();
-      expect(mockCallback).toHaveBeenCalledWith(cachedData);
+      expect(mockCallback).toHaveBeenCalledWith(
+        `data:image/jpeg;base64,${cachedBuffer.toString('base64')}`,
+        undefined
+      );
     });
   });
 });

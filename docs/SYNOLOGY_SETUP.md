@@ -128,7 +128,7 @@ This method uses a public share link, no login required.
   config: {
     useSynologyPhotos: true,
     synologyUrl: 'https://your-nas.synology.me:5001',
-    synologyShareToken: 'AbCdEfGh',
+    synologyShareToken: 'your-share-token',
     synologyMaxPhotos: 1000,
     imagePaths: [],
     slideshowSpeed: 60000,
@@ -275,7 +275,7 @@ This module uses the Synology Photos API:
   config: {
     useSynologyPhotos: true,
     synologyUrl: 'http://192.168.1.100:5000',
-    synologyAccount: 'photoframe',
+    synologyAccount: 'your-username',
     synologyPassword: 'secure-password',
     synologyAlbumName: 'Family Favorites',
     refreshImageListInterval: 3600000, // Refresh every hour
@@ -334,4 +334,4 @@ For issues or questions:
 
 1. Check MagicMirror logs for detailed error messages
 2. Verify Synology Photos API is accessible via web browser
-3. Open an issue on the GitHub repository with logs and configuration (remove sensitive data)
+3. Open an issue at https://github.com/homer05/MMM-SynPhotoSlideshow/issues with logs and configuration (remove sensitive data)

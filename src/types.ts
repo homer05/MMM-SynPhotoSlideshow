@@ -25,6 +25,33 @@ export interface ModuleConfig {
   synologyGeocodingIds: number[];
   synologyShareToken: string;
   synologyMaxPhotos: number;
+  /** API page size for catalog scans (defaults to synologyMaxPhotos when unset) */
+  synologyPageSize?: number;
+  /** Optional hard catalog cap; 0 = unlimited */
+  synologyCatalogLimit?: number;
+  /**
+   * Periodic catalog re-scan interval (ms). Default 3600000 (1h).
+   * Explicit `0` disables automatic refresh.
+   */
+  catalogRefreshInterval?: number;
+  /**
+   * How newcomers from a successful refresh enter the current cycle:
+   * `random` | `priority` | `interleave` (default).
+   */
+  newPhotoPlaybackMode?: 'random' | 'priority' | 'interleave';
+  /** For `interleave` / priority fairness: every Nth auto-display (default 5) */
+  newPhotoInterleaveInterval?: number;
+  playbackStateEnabled?: boolean;
+  playbackDiagnosticsEnabled?: boolean;
+  playbackAckTimeout?: number;
+  dataDir?: string;
+  /** IR06: only import legacy tracker when explicitly enabled */
+  playbackImportLegacyTracker?: boolean;
+  /**
+   * IR47: one-time copy of flat data/ catalog+state+journal into the instance
+   * directory. Default off. Does not move img_cache.
+   */
+  playbackMigrateLegacyData?: boolean;
   refreshImageListInterval: number;
   enableImageCache: boolean;
   imageCacheMaxSize: number;
@@ -80,6 +107,10 @@ export interface ImageInfo {
   data: string;
   index: number;
   total: number;
+  /** Playback token for display ACK (Gate 2) */
+  token?: string;
+  /** Stable photo key (Gate 2) */
+  key?: string;
   metadata?: {
     captureDate?: string; // ISO 8601 format
     captureTimestamp?: number; // Unix timestamp

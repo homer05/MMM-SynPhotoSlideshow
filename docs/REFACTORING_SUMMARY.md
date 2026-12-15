@@ -292,4 +292,4 @@ See:
 - `docs/ARCHITECTURE.md` - System architecture
 - `docs/IMPLEMENTATION_NOTES.md` - Technical details
 - `CHANGELOG.md` - Complete change log
-- GitHub Issues - Ask questions or report issues
+- https://github.com/homer05/MMM-SynPhotoSlideshow/issues - Ask questions or report issues

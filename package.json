@@ -4,7 +4,7 @@
   "description": "Display fullscreen slideshows from Synology Photos on MagicMirror². Perfect for a dynamic photo frame!",
   "repository": {
     "type": "git",
-    "url": "https://github.com/spydersoft-consulting/MMM-SynPhotoSlideshow"
+    "url": "https://github.com/homer05/MMM-SynPhotoSlideshow.git"
   },
   "keywords": [
     "magicmirror",
@@ -48,7 +48,7 @@
     "@types/node": "^22.5.0",
     "@typescript-eslint/eslint-plugin": "^8.46.4",
     "@typescript-eslint/parser": "^8.46.4",
-    "babel-jest": "^29.7.0",
+    "babel-jest": "^30.2.0",
     "eslint": "^9.39.1",
     "eslint-config-prettier": "^10.1.8",
     "eslint-import-resolver-typescript": "^4.4.4",
@@ -72,11 +72,19 @@
   "scripts": {
     "test": "npm run test:unit && npm run test:prettier && npm run lint:js",
     "test:unit": "jest",
+    "test:regression": "jest src/regression",
+    "test:report": "node scripts/test-report.mjs",
+    "test:report:fixed": "node scripts/test-report.mjs --expect-fixed",
     "test:prettier": "prettier --check **/*.{js,ts,css,json,md,yml}",
     "test:coverage": "jest --ci --coverage --coverageDirectory=output/coverage/jest",
+    "typecheck": "tsc --noEmit",
     "lint": "npm run lint:js && npm run lint:prettier",
-    "lint:prettier": "prettier --write **/*.{js,ts,css,json,md,yml}",
-    "lint:js": "eslint --cache --fix --max-warnings 0 .",
+    "lint:check": "npm run lint",
+    "lint:fix": "npm run lint:js:fix && npm run lint:prettier:fix",
+    "lint:prettier": "prettier --check **/*.{js,ts,css,json,md,yml}",
+    "lint:prettier:fix": "prettier --write **/*.{js,ts,css,json,md,yml}",
+    "lint:js": "eslint --cache --max-warnings 0 .",
+    "lint:js:fix": "eslint --cache --fix --max-warnings 0 .",
     "prepare": "husky",
     "postinstall": "npm run build",
     "build": "rollup -c",

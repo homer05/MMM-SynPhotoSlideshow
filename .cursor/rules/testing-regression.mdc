@@ -1,0 +1,25 @@
+---
+description: Test conventions – regression tests, evidence tests, fake NAS, test report
+globs: src/**/*.test.ts,src/regression/**,src/test-utils/**,scripts/test-report.mjs,scripts/known-test-failures.json
+alwaysApply: false
+---
+
+# Testing conventions
+
+- Regression tests live in `src/regression/<area>/Fxx-name.regression.test.ts` (`catalog`, `playback`, `frontend`).
+- `regressionTest(...)` from `src/test-utils/regression.ts` asserts the CORRECT target behaviour. It is `test.failing` by default (expected failure) and a normal `test` with `REGRESSION_EXPECT_FIXED=1`.
+- Every `[REGRESSION][Fxx]` test is paired with a passing `[EVIDENCE][Fxx]` test (same setup, concrete numbers) proving the defect and the validity of the setup.
+- When a finding is fixed: convert its `regressionTest` to `test`, delete or invert its `[EVIDENCE]` test, and update `docs/TEST_REPORT.md`.
+- Synology API: `jest.mock('axios')` + `FakeSynologyNas.install(axios.get as jest.Mock)`; data from `syntheticPhotos.ts`; config from `makeConfig()`.
+- Backend tests use `@jest-environment node`; use fake timers and `await jest.advanceTimersByTimeAsync()`.
+- Stale legacy tests are corrected, never deleted without replacement. Known legacy failures are listed in `scripts/known-test-failures.json`; remove entries when fixed.
+- Run `npm run test:report` (classifies known / open findings / unexpected) and `npm run test:report:fixed` (shows which findings are fixed). Unexpected failures must be zero.
+
+```typescript
+regressionTest('[REGRESSION][F01] union of all person albums is complete', async () => {
+  expect((await collect()).size).toBe(8000);
+});
+test('[EVIDENCE][F01] current behaviour loses 3000 photos of person A', async () => {
+  expect((await collect()).size).toBe(5000);
+});
+```

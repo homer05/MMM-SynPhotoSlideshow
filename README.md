@@ -1,15 +1,19 @@
 # MMM-SynPhotoSlideshow
 
+## Development status (reliable playback)
+
+Gate 0–2.1 are complete on branch `feature/reliable-playback`. Gate 3 hardening was executed but is **not closed** — see [docs/GATE3_REVIEW.md](docs/GATE3_REVIEW.md). Gate 4 / mm2 deploy require explicit approval.
+
+Key docs: [ARCHITECTURE.md](docs/ARCHITECTURE.md), [DEPLOYMENT.md](docs/DEPLOYMENT.md), [RELEASE_PROCESS.md](docs/RELEASE_PROCESS.md), [GATE4_PILOT_REPORT.md](docs/GATE4_PILOT_REPORT.md), [MIGRATION.md](docs/MIGRATION.md), [CRASH_RECOVERY.md](docs/CRASH_RECOVERY.md).
+
 > **⚠️ This is a Fork / Dies ist ein Fork**  
 > This repository is a fork of the original [MMM-SynPhotoSlideshow](https://github.com/spydersoft-consulting/MMM-SynPhotoSlideshow) with additional features and enhancements.  
-> Dieses Repository ist ein Fork des originalen [MMM-SynPhotoSlideshow](https://github.com/spydersoft-consulting/MMM-SynPhotoSlideshow) mit zusätzlichen Features und Verbesserungen.  
-> 
+> Dieses Repository ist ein Fork des originalen [MMM-SynPhotoSlideshow](https://github.com/spydersoft-consulting/MMM-SynPhotoSlideshow) mit zusätzlichen Features und Verbesserungen.
+>
 > **📖 For a complete list of differences, see [docs/FORK_DIFFERENCES.md](docs/FORK_DIFFERENCES.md)**  
 > **📖 Für eine vollständige Liste der Unterschiede, siehe [docs/FORK_DIFFERENCES.md](docs/FORK_DIFFERENCES.md)**
 
-[![PR Checks](https://github.com/spydersoft-consulting/MMM-SynPhotoSlideshow/actions/workflows/pr-checks.yml/badge.svg)](https://github.com/spydersoft-consulting/MMM-SynPhotoSlideshow/actions/workflows/pr-checks.yml)
-[![Quality Gate Status](https://sonarcloud.io/api/project_badges/measure?project=spydersoft-consulting_MMM-SynPhotoSlideshow&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=spydersoft-consulting_MMM-SynPhotoSlideshow)
-[![Coverage](https://sonarcloud.io/api/project_badges/measure?project=spydersoft-consulting_MMM-SynPhotoSlideshow&metric=coverage)](https://sonarcloud.io/summary/new_code?id=spydersoft-consulting_MMM-SynPhotoSlideshow)
+[![PR Checks](https://github.com/homer05/MMM-SynPhotoSlideshow/actions/workflows/pr-checks.yml/badge.svg)](https://github.com/homer05/MMM-SynPhotoSlideshow/actions/workflows/pr-checks.yml)
 
 Display a full-screen slideshow of photos from your Synology Photos library on [MagicMirror²](https://magicmirror.builders/). Perfect for creating a dynamic photo frame!
 
@@ -19,7 +23,7 @@ The `MMM-SynPhotoSlideshow` module connects directly to your Synology DiskStatio
 
 Based on [MMM-ImageSlideshow](https://github.com/AdamMoses-GitHub/MMM-ImageSlideshow/) and [MMM-BackgroundSlideshow](https://github.com/darickc/MMM-BackgroundSlideshow/).
 
-<img src="https://github.com/homer05/MMM-SynPhotoSlideshow/blob/main/screenshots/MMM-SynPhotoSlideshow.png" style="width: 300px;" alt="landscape screenshot" />
+<img src="https://github.com/homer05/MMM-SynPhotoSlideshow/blob/main/screenshots/landscape.jpg" style="width: 300px;" alt="landscape screenshot" />
 
 ## Dependencies / Requirements
 
@@ -47,7 +51,7 @@ To install the module, clone the repository into the `~/MagicMirror/modules/` di
 
 ```sh
 cd ~/MagicMirror/modules/
-git clone https://github.com/spydersoft-consulting/MMM-SynPhotoSlideshow
+git clone https://github.com/homer05/MMM-SynPhotoSlideshow.git
 cd MMM-SynPhotoSlideshow
 npm install
 ```
@@ -145,6 +149,16 @@ Keep your credentials secure by using environment variables:
    ```
 
 **Note:** Environment variables override values in `config.js`, so you can mix both methods. See `.env.example` for all 20+ available variables.
+
+#### Catalog refresh & new photo priority
+
+| Variable                        | Default        | Meaning                                                                                                                                               |
+| ------------------------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `CATALOG_REFRESH_INTERVAL`      | `3600000` (1h) | Periodic Synology re-scan. Set `0` to disable. Refresh due during an in-flight display is deferred and retried after ACK/FAILED.                      |
+| `NEW_PHOTO_PLAYBACK_MODE`       | `interleave`   | How photos discovered on a **successful** refresh enter the **current** cycle: `random`, `priority`, or `interleave`.                                 |
+| `NEW_PHOTO_INTERLEAVE_INTERVAL` | `5`            | For `interleave`, every Nth auto-display is a newcomer while any remain. Also used as fairness spacing in `priority` so older pending is not starved. |
+
+Initial catalog build does **not** treat the whole library as “new”. Failed/incomplete scans do not invent newcomers. Newcomer keys are persisted in playback state across restarts.
 
 #### Troubleshooting .env Loading
 
@@ -356,6 +370,7 @@ Display capture date and addresses from `photo_metadata.json` with automatic UTC
 ```
 
 **Available `imageInfo` options:**
+
 - `capturedate` - Capture date from metadata (UTC → CET/CEST)
 - `fulladdress` - Full address from metadata
 - `shortaddress` - Short address format "City - Country"

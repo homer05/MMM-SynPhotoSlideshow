@@ -9,6 +9,8 @@ module.exports = {
 		"src/**/*.ts", 
 		"!src/**/*.test.ts", 
 		"!src/**/*.test.tsx", 
+		"!src/test-utils/**", 
+		"!src/regression/**", 
 		"!src/**/*.stories.tsx", 
 		"!src/**/index.tsx", 
 		"!src/models/*.ts", 

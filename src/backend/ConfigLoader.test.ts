@@ -134,7 +134,14 @@ describe('ConfigLoader', () => {
         config as Parameters<typeof ConfigLoader.mergeEnvWithConfig>[0]
       );
 
-      expect(result).toEqual(config);
+      expect(result).toEqual(
+        expect.objectContaining({
+          ...config,
+          catalogRefreshInterval: 3_600_000,
+          newPhotoPlaybackMode: 'interleave',
+          newPhotoInterleaveInterval: 5
+        })
+      );
     });
 
     it('should override config with environment variables', () => {
