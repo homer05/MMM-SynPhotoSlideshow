@@ -54,7 +54,7 @@ describe('[IR19] journal write amplification', () => {
 
     let journalBytes = 0;
     let stateWrites = 0;
-    const {statePath} = store;
+    const { statePath } = store;
     const beforeSize = fs.existsSync(statePath)
       ? fs.statSync(statePath).size
       : 0;

@@ -38,7 +38,9 @@ const entry = (id: number, source: string): CatalogEntry => ({
   sources: [source]
 });
 
-const albumFetcher = (albums: Record<number, number[]>): PageFetcher => async (source, offset, limit) => {
+const albumFetcher =
+  (albums: Record<number, number[]>): PageFetcher =>
+  async (source, offset, limit) => {
     const ids = albums[source.id] ?? [];
     const slice = ids.slice(offset, offset + limit);
     if (slice.length === 0) return { kind: 'end', rawCount: 0 };

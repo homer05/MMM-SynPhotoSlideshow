@@ -7,51 +7,51 @@
 
 ## Verdict
 
-| Gate                         | Status                                                                                          |
-| ---------------------------- | ----------------------------------------------------------------------------------------------- |
-| IR46–IR49 code               | **Fixed** on this branch and covered by regression tests through the real store and controller |
-| IR50 deploy/rollback docs    | **Corrected.** Sequence verified in a temp copy on the dev PC. **Not executed on mm2**         |
-| Production `npm audit`       | **2 high remain** (`sharp`, `exiftool-vendored`). Both fixes are major. Not applied            |
-| Mandatory tests              | **Pass** – 84 suites / 704 tests, allowlist 0, both test reports 0 unexpected                  |
-| Production deploy            | **Blocked** until Gate 4 explicit approval                                                     |
-| Closed on mm2                | **No** – IR11, Pi metrics, live Synology, live MagicMirror socket                              |
+| Gate                      | Status                                                                                         |
+| ------------------------- | ---------------------------------------------------------------------------------------------- |
+| IR46–IR49 code            | **Fixed** on this branch and covered by regression tests through the real store and controller |
+| IR50 deploy/rollback docs | **Corrected.** Sequence verified in a temp copy on the dev PC. **Not executed on mm2**         |
+| Production `npm audit`    | **2 high remain** (`sharp`, `exiftool-vendored`). Both fixes are major. Not applied            |
+| Mandatory tests           | **Pass** – 84 suites / 704 tests, allowlist 0, both test reports 0 unexpected                  |
+| Production deploy         | **Blocked** until Gate 4 explicit approval                                                     |
+| Closed on mm2             | **No** – IR11, Pi metrics, live Synology, live MagicMirror socket                              |
 
 ## Release Closure work packages
 
-| WP  | Topic                         | Commit    | Result                                               |
-| --- | ----------------------------- | --------- | ---------------------------------------------------- |
-| 1   | Clear 46 legacy unit failures | `d5e3816` | **Done** – allowlist 0                               |
-| 2   | IR46–IR49                     | `ace8a5a` | Superseded – definitions arrived later; see remediation |
-| 3   | F23 metadata write races      | `e736ee1` | **Done**                                             |
-| 4   | Integration E2E S01–S30       | `981a4c0` | **Done** (synthetic)                                 |
-| 5   | npm ci / tsc / rollup / jest  | `3088dfd` | **Done** – 80 suites / 696 tests                     |
-| 6   | Security audit                | `1ac7a43` | **Done** – inventory; no force-fix                   |
+| WP  | Topic                         | Commit    | Result                                                           |
+| --- | ----------------------------- | --------- | ---------------------------------------------------------------- |
+| 1   | Clear 46 legacy unit failures | `d5e3816` | **Done** – allowlist 0                                           |
+| 2   | IR46–IR49                     | `ace8a5a` | Superseded – definitions arrived later; see remediation          |
+| 3   | F23 metadata write races      | `e736ee1` | **Done**                                                         |
+| 4   | Integration E2E S01–S30       | `981a4c0` | **Done** (synthetic)                                             |
+| 5   | npm ci / tsc / rollup / jest  | `3088dfd` | **Done** – 80 suites / 696 tests                                 |
+| 6   | Security audit                | `1ac7a43` | **Done** – inventory; no force-fix                               |
 | 7   | IR50 deploy/rollback docs     | `d96c0c9` | Superseded – that revision still had `cp -a` and rsync-over-live |
-| 8   | RELEASE_READINESS             | `4b839c1` | **Done** – this document                             |
+| 8   | RELEASE_READINESS             | `4b839c1` | **Done** – this document                                         |
 
 ## Blocker remediation (after `c5dd09a`)
 
-| Finding | Commit    | Result                                                                 |
-| ------- | --------- | ---------------------------------------------------------------------- |
-| IR46    | `2b64462` | ACK journal restores new-photo priority fields. Idempotent replay     |
-| IR47–49 | `7d17335` | Instance isolation, empty catalog, single-flight next image           |
-| axios   | `35ebd7c` | 1.13.2 → 1.22.0 inside `^1.7.7`. form-data 4.0.7, follow-redirects 1.16.3 |
+| Finding | Commit    | Result                                                                                      |
+| ------- | --------- | ------------------------------------------------------------------------------------------- |
+| IR46    | `2b64462` | ACK journal restores new-photo priority fields. Idempotent replay                           |
+| IR47–49 | `7d17335` | Instance isolation, empty catalog, single-flight next image                                 |
+| axios   | `35ebd7c` | 1.13.2 → 1.22.0 inside `^1.7.7`. form-data 4.0.7, follow-redirects 1.16.3                   |
 | IR50    | docs      | Staging swap. Definitions: [INDEPENDENT_REVIEW_FINDINGS.md](INDEPENDENT_REVIEW_FINDINGS.md) |
 
 Definitions that authorized the work are copied in full in [INDEPENDENT_REVIEW_FINDINGS.md](INDEPENDENT_REVIEW_FINDINGS.md).
 
 ## Toolchain evidence (dev PC, this remediation)
 
-| Check                    | Result                                                                 |
-| ------------------------ | ---------------------------------------------------------------------- |
-| `npm ci`                 | Pass – added 983 packages, audited 984                                 |
-| `tsc --noEmit`           | Pass                                                                   |
-| `npm run build`          | Pass                                                                   |
-| `npm run test:unit`      | Pass – 84 suites / 704 tests                                           |
-| `npm run test:report`    | Pass – 704 passed, 0 unexpected, known legacy 0                        |
-| `npm run test:report:fixed` | Pass – 704 passed, 0 unexpected                                     |
-| `npm audit --omit=dev`   | Exit 1 by design – 2 high (`sharp`, `exiftool-vendored`), no critical  |
-| Allowlist                | `scripts/known-test-failures.json` count remains 0                     |
+| Check                       | Result                                                                |
+| --------------------------- | --------------------------------------------------------------------- |
+| `npm ci`                    | Pass – added 983 packages, audited 984                                |
+| `tsc --noEmit`              | Pass                                                                  |
+| `npm run build`             | Pass                                                                  |
+| `npm run test:unit`         | Pass – 84 suites / 704 tests                                          |
+| `npm run test:report`       | Pass – 704 passed, 0 unexpected, known legacy 0                       |
+| `npm run test:report:fixed` | Pass – 704 passed, 0 unexpected                                       |
+| `npm audit --omit=dev`      | Exit 1 by design – 2 high (`sharp`, `exiftool-vendored`), no critical |
+| Allowlist                   | `scripts/known-test-failures.json` count remains 0                    |
 
 Jest printed one non-failing worker teardown warning (`force exited`) after the suite had already passed. It is not an allowlisted failure and not a failed test.
 

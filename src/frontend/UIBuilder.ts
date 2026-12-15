@@ -52,7 +52,7 @@ class UIBuilder {
    */
   private parseLocation(location: string): { lat: number; lon: number } | null {
     try {
-      const parts = location.split(',').map(part => part.trim());
+      const parts = location.split(',').map((part) => part.trim());
       if (parts.length !== 2) {
         return null;
       }
@@ -83,7 +83,9 @@ class UIBuilder {
     // Check if Leaflet is available
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     if (typeof (window as any).L === 'undefined') {
-      Log.warn('[MMM-SynPhotoSlideshow] Leaflet library not loaded, map cannot be displayed');
+      Log.warn(
+        '[MMM-SynPhotoSlideshow] Leaflet library not loaded, map cannot be displayed'
+      );
       return null;
     }
 
@@ -91,16 +93,16 @@ class UIBuilder {
     mapContainer.className = 'map-container'; // Fixed position, no location class needed
     const mapId = `map-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
     mapContainer.id = mapId;
-    
+
     // Append container to DOM first
     wrapper.appendChild(mapContainer);
-    
+
     // Initialize Leaflet map after container is in DOM
     // Use setTimeout to ensure DOM is ready
     setTimeout(() => {
       try {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const L = (window as any).L;
+        const { L } = window as any;
         const map = L.map(mapId, {
           zoomControl: false,
           attributionControl: false,
@@ -121,7 +123,8 @@ class UIBuilder {
         // Add marker
         L.marker([coords.lat, coords.lon], {
           icon: L.icon({
-            iconUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png',
+            iconUrl:
+              'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png',
             iconSize: [25, 41],
             iconAnchor: [12, 41],
             popupAnchor: [1, -34]
@@ -145,14 +148,18 @@ class UIBuilder {
             }
           } catch (error) {
             // Silently ignore errors if map was already destroyed
-            Log.warn(`[MMM-SynPhotoSlideshow] Error calling invalidateSize: ${(error as Error).message}`);
+            Log.warn(
+              `[MMM-SynPhotoSlideshow] Error calling invalidateSize: ${(error as Error).message}`
+            );
           }
         }, 50);
       } catch (error) {
-        Log.warn(`[MMM-SynPhotoSlideshow] Failed to create map: ${(error as Error).message}`);
+        Log.warn(
+          `[MMM-SynPhotoSlideshow] Failed to create map: ${(error as Error).message}`
+        );
       }
     }, 10);
-    
+
     return mapContainer;
   }
 
@@ -160,7 +167,10 @@ class UIBuilder {
    * Create world map div (left side, no zoom - shows location on world map)
    * Stores map instance in container for proper cleanup
    */
-  createWorldMapDiv(wrapper: HTMLElement, location: string): HTMLDivElement | null {
+  createWorldMapDiv(
+    wrapper: HTMLElement,
+    location: string
+  ): HTMLDivElement | null {
     // Parse location string from photo_metadata.json
     const coords = this.parseLocation(location);
     if (!coords) {
@@ -170,7 +180,9 @@ class UIBuilder {
     // Check if Leaflet is available
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     if (typeof (window as any).L === 'undefined') {
-      Log.warn('[MMM-SynPhotoSlideshow] Leaflet library not loaded, world map cannot be displayed');
+      Log.warn(
+        '[MMM-SynPhotoSlideshow] Leaflet library not loaded, world map cannot be displayed'
+      );
       return null;
     }
 
@@ -178,16 +190,16 @@ class UIBuilder {
     mapContainer.className = 'world-map-container'; // Fixed position, no location class needed
     const mapId = `world-map-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
     mapContainer.id = mapId;
-    
+
     // Append container to DOM first
     wrapper.appendChild(mapContainer);
-    
+
     // Initialize Leaflet map after container is in DOM
     // Use setTimeout to ensure DOM is ready
     setTimeout(() => {
       try {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const L = (window as any).L;
+        const { L } = window as any;
         // Use zoom level 2 for world map view (no zoom)
         const map = L.map(mapId, {
           zoomControl: false,
@@ -209,7 +221,8 @@ class UIBuilder {
         // Add marker (smaller for world map)
         L.marker([coords.lat, coords.lon], {
           icon: L.icon({
-            iconUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png',
+            iconUrl:
+              'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png',
             iconSize: [20, 32], // Smaller marker for world map
             iconAnchor: [10, 32],
             popupAnchor: [1, -34]
@@ -233,14 +246,18 @@ class UIBuilder {
             }
           } catch (error) {
             // Silently ignore errors if map was already destroyed
-            Log.warn(`[MMM-SynPhotoSlideshow] Error calling invalidateSize: ${(error as Error).message}`);
+            Log.warn(
+              `[MMM-SynPhotoSlideshow] Error calling invalidateSize: ${(error as Error).message}`
+            );
           }
         }, 50);
       } catch (error) {
-        Log.warn(`[MMM-SynPhotoSlideshow] Failed to create world map: ${(error as Error).message}`);
+        Log.warn(
+          `[MMM-SynPhotoSlideshow] Failed to create world map: ${(error as Error).message}`
+        );
       }
     }, 10);
-    
+
     return mapContainer;
   }
 
@@ -270,7 +287,9 @@ class UIBuilder {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         delete (mapContainer as any)._leafletMap;
       } catch (error) {
-        Log.warn(`[MMM-SynPhotoSlideshow] Error destroying map: ${(error as Error).message}`);
+        Log.warn(
+          `[MMM-SynPhotoSlideshow] Error destroying map: ${(error as Error).message}`
+        );
       }
     }
   }
@@ -362,6 +381,8 @@ class UIBuilder {
     imageinfo: ImageInfo,
     imageDate: string
   ): string | null {
+    // Callers still pass imageDate. Displayed dates are taken from metadata only.
+    void imageDate;
     switch (prop.toLowerCase()) {
       case 'date':
         // Nur aus metadata (photo_metadata.json), kein EXIF mehr
@@ -385,9 +406,11 @@ class UIBuilder {
 
       case 'address':
         // Priorität: FullAddress > ShortAddress
-        return imageinfo.metadata?.FullAddress || 
-               imageinfo.metadata?.ShortAddress || 
-               null;
+        return (
+          imageinfo.metadata?.FullAddress ||
+          imageinfo.metadata?.ShortAddress ||
+          null
+        );
 
       case 'name':
         return this.getNameProperty(imageinfo.path);

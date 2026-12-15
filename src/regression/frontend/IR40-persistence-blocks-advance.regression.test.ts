@@ -14,10 +14,12 @@ jest.mock('../../backend/ConfigLoader', () => ({
   __esModule: true,
   default: { initialize: (p: unknown) => p }
 }));
-jest.mock('../../backend/TimerManager', () => jest.fn().mockImplementation(() => ({
+jest.mock('../../backend/TimerManager', () =>
+  jest.fn().mockImplementation(() => ({
     startSlideshowTimer: jest.fn(),
     stopAllTimers: jest.fn()
-  })));
+  }))
+);
 
 describe('[IR40] persistence failure serialization', () => {
   test('[FIXED][IR40] ACK persistence failure sets persistenceBlocked', async () => {

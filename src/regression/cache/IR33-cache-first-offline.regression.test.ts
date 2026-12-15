@@ -12,13 +12,15 @@ import ImageCache from '../../backend/ImageCache';
 import type { ModuleConfig } from '../../types';
 
 jest.mock('../../backend/Logger');
-jest.mock('../../backend/ExifExtractor', () => jest.fn().mockImplementation(() => ({
+jest.mock('../../backend/ExifExtractor', () =>
+  jest.fn().mockImplementation(() => ({
     initializeMetadataFile: jest.fn(),
     loadMetadataFromDatabase: jest.fn().mockResolvedValue(null),
     extractMetadata: jest.fn().mockResolvedValue(undefined),
     extractAndSaveMetadata: jest.fn().mockResolvedValue(undefined),
     checkAndLogGeocodingUrl: jest.fn()
-  })));
+  }))
+);
 
 describe('[IR33] cache-first offline load', () => {
   let dir: string;

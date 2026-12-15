@@ -18,25 +18,25 @@ npm audit --omit=dev       production dependencies only
 
 After moving axios from 1.13.2 to 1.22.0 (still inside the declared `^1.7.7` range):
 
-| Severity | Count |
-| -------- | ----- |
-| Critical | 0     |
-| High     | 2     |
-| Moderate | 0     |
-| Low      | 0     |
+| Severity  | Count |
+| --------- | ----- |
+| Critical  | 0     |
+| High      | 2     |
+| Moderate  | 0     |
+| Low       | 0     |
 | **Total** | **2** |
 
-| Package             | Installed | Production role        | Fix available                         | Decision                                      |
-| ------------------- | --------- | ---------------------- | ------------------------------------- | --------------------------------------------- |
-| `axios`             | 1.22.0    | Synology HTTP          | Cleared inside 1.x                    | **Applied** (lockfile only; range unchanged)  |
-| `follow-redirects`  | 1.16.3    | axios transitive       | Cleared with the axios update         | **Applied**                                   |
-| `form-data`         | 4.0.7     | axios transitive       | Cleared (was 4.0.4, high CRLF)        | **Applied**                                   |
-| `sharp`             | 0.34.5    | Image resize           | 0.35.6, flagged **semver major**      | **Not applied**                               |
-| `exiftool-vendored` | 23.7.0    | EXIF                   | 39.5.0, flagged **semver major**      | **Not applied**                               |
-| `dotenv`            | 16.6.1    | env file               | No finding in this omit=dev audit     | Unchanged                                     |
-| `exifr`             | 7.1.3     | EXIF (browser path)    | No finding in this omit=dev audit     | Unchanged                                     |
-| `node-cache`        | 5.1.2     | Cache index            | No finding in this omit=dev audit     | Unchanged                                     |
-| `exif-js`           | 2.3.0     | EXIF (legacy)          | No finding in this omit=dev audit     | Unchanged                                     |
+| Package             | Installed | Production role     | Fix available                     | Decision                                     |
+| ------------------- | --------- | ------------------- | --------------------------------- | -------------------------------------------- |
+| `axios`             | 1.22.0    | Synology HTTP       | Cleared inside 1.x                | **Applied** (lockfile only; range unchanged) |
+| `follow-redirects`  | 1.16.3    | axios transitive    | Cleared with the axios update     | **Applied**                                  |
+| `form-data`         | 4.0.7     | axios transitive    | Cleared (was 4.0.4, high CRLF)    | **Applied**                                  |
+| `sharp`             | 0.34.5    | Image resize        | 0.35.6, flagged **semver major**  | **Not applied**                              |
+| `exiftool-vendored` | 23.7.0    | EXIF                | 39.5.0, flagged **semver major**  | **Not applied**                              |
+| `dotenv`            | 16.6.1    | env file            | No finding in this omit=dev audit | Unchanged                                    |
+| `exifr`             | 7.1.3     | EXIF (browser path) | No finding in this omit=dev audit | Unchanged                                    |
+| `node-cache`        | 5.1.2     | Cache index         | No finding in this omit=dev audit | Unchanged                                    |
+| `exif-js`           | 2.3.0     | EXIF (legacy)       | No finding in this omit=dev audit | Unchanged                                    |
 
 The same omit=dev audit **before** the axios update reported 5 findings (4 high, 1 moderate): axios, follow-redirects, form-data, sharp, exiftool-vendored.
 
@@ -50,12 +50,12 @@ Both published fixes are major bumps. `sharp` 0.35 changes the native libvips bu
 
 ## Full tree (`npm audit`, includes devDependencies)
 
-| Severity | Count |
-| -------- | ----- |
-| Critical | 1     |
-| High     | 15    |
-| Moderate | 22    |
-| Low      | 1     |
+| Severity  | Count  |
+| --------- | ------ |
+| Critical  | 1      |
+| High      | 15     |
+| Moderate  | 22     |
+| Low       | 1      |
 | **Total** | **39** |
 
 Down from 42 before the axios update (1 critical, 17 high, 23 moderate, 1 low).
@@ -64,16 +64,16 @@ The critical finding is `cross-spawn` in the tooling graph. High findings that a
 
 ## Application findings
 
-| Topic                    | Status                                                                 |
-| ------------------------ | ---------------------------------------------------------------------- |
-| F20 playVideo `exec`     | Mitigated – disabled; socket path rejected                            |
-| F23 metadata write race  | Fixed                                                                  |
-| F27 long-payload logs    | Mitigated – Logger redacts                                             |
-| IR35 / IR47 data isolation | Fixed – instance directories; catalog requires source fingerprint    |
-| IR50 deploy              | Documented staging swap. No `cp -a` of `img_cache`, no rsync-over-live |
-| Login POST hardening     | Open – not re-audited in this pass                                     |
-| Cache path traversal     | Open – key scheme unchanged                                            |
-| `_sid` in thumbnail URL  | Accepted risk – runtime only; not stored in the catalog                |
+| Topic                      | Status                                                                 |
+| -------------------------- | ---------------------------------------------------------------------- |
+| F20 playVideo `exec`       | Mitigated – disabled; socket path rejected                             |
+| F23 metadata write race    | Fixed                                                                  |
+| F27 long-payload logs      | Mitigated – Logger redacts                                             |
+| IR35 / IR47 data isolation | Fixed – instance directories; catalog requires source fingerprint      |
+| IR50 deploy                | Documented staging swap. No `cp -a` of `img_cache`, no rsync-over-live |
+| Login POST hardening       | Open – not re-audited in this pass                                     |
+| Cache path traversal       | Open – key scheme unchanged                                            |
+| `_sid` in thumbnail URL    | Accepted risk – runtime only; not stored in the catalog                |
 
 ## Residual risk
 

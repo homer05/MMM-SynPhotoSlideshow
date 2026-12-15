@@ -15,7 +15,8 @@ class ConfigValidator {
     config.sortImagesBy = config.sortImagesBy.toLowerCase();
 
     // Validate imageinfo property
-    const imageInfoRegex = /\bname\b|\bdate\b|\bcapturedate\b|\bfulladdress\b|\bshortaddress\b|\baddress\b|\bimagecount\b/giu;
+    const imageInfoRegex =
+      /\bname\b|\bdate\b|\bcapturedate\b|\bfulladdress\b|\bshortaddress\b|\baddress\b|\bimagecount\b/giu;
     if (
       config.showImageInfo &&
       !imageInfoRegex.test(config.imageInfo as string)
@@ -50,7 +51,7 @@ class ConfigValidator {
       if (!config.frameHeight || typeof config.frameHeight !== 'string') {
         config.frameHeight = '80%';
       }
-      
+
       // Validate framePosition
       const validPositions = [
         'center',
@@ -66,9 +67,12 @@ class ConfigValidator {
       if (!validPositions.includes(config.framePosition.toLowerCase())) {
         config.framePosition = 'center';
       }
-      
+
       // Ensure frameBackgroundColor is a valid CSS color
-      if (!config.frameBackgroundColor || typeof config.frameBackgroundColor !== 'string') {
+      if (
+        !config.frameBackgroundColor ||
+        typeof config.frameBackgroundColor !== 'string'
+      ) {
         config.frameBackgroundColor = 'rgba(0, 0, 0, 0.5)';
       }
     }

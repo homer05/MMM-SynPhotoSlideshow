@@ -8,10 +8,11 @@ Automated checks that run on every pull request to the `main` branch.
 
 ### What it does:
 
-1. **Linting** – Runs `npm run lint`
-2. **Unit Tests** – Runs `npm test`
-3. **Coverage** – Generates test coverage report (Node.js 20.x only)
-4. **Multi-version Testing** – Node.js 18.x, 20.x, and **22.x**
+1. **Typecheck** – Runs `npm run typecheck` (`tsc --noEmit`)
+2. **Linting** – Runs `npm run lint` (`lint:check`: ESLint and Prettier check only, no `--fix`)
+3. **Unit Tests** – Runs `npm test`
+4. **Coverage** – Generates test coverage report (Node.js 20.x only)
+5. **Multi-version Testing** – Node.js 18.x, 20.x, and **22.x**, with `fail-fast: false` so every matrix job reports its own result
 
 ### Node.js 22
 

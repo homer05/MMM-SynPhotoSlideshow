@@ -19,20 +19,26 @@ jest.mock('../../backend/ConfigLoader', () => ({
     })
   }
 }));
-jest.mock('../../backend/SynologyManager', () => jest.fn().mockImplementation(() => ({
+jest.mock('../../backend/SynologyManager', () =>
+  jest.fn().mockImplementation(() => ({
     ensureClient: jest.fn().mockResolvedValue(null),
     getClient: jest.fn().mockReturnValue(null),
     fetchPhotos: jest.fn().mockResolvedValue([])
-  })));
-jest.mock('../../backend/ImageListManager', () => jest.fn().mockImplementation(() => ({
+  }))
+);
+jest.mock('../../backend/ImageListManager', () =>
+  jest.fn().mockImplementation(() => ({
     prepareImageList: jest.fn().mockReturnValue([]),
     addImageToShown: jest.fn(),
     isEmpty: jest.fn().mockReturnValue(true)
-  })));
-jest.mock('../../backend/TimerManager', () => jest.fn().mockImplementation(() => ({
+  }))
+);
+jest.mock('../../backend/TimerManager', () =>
+  jest.fn().mockImplementation(() => ({
     startSlideshowTimer: jest.fn(),
     stopAllTimers: jest.fn()
-  })));
+  }))
+);
 
 describe('[IR44] initialize single-flight', () => {
   beforeEach(() => {

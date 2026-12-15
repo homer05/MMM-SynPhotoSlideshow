@@ -30,6 +30,19 @@ export interface ExifMetadata {
   focalLength?: string;
 }
 
+interface RawExifRecord {
+  DateTimeOriginal?: string | number | Date;
+  DateTime?: string | number | Date;
+  GPSLatitude?: number | string;
+  GPSLongitude?: number | string;
+  Make?: string;
+  Model?: string;
+  ISO?: number | string;
+  FNumber?: number | string;
+  ExposureTime?: number | string;
+  FocalLength?: number | string;
+}
+
 interface SynologyClient {
   getExifMetadata?: (
     photoId: number,
@@ -332,7 +345,7 @@ class ExifExtractor {
   /**
    * Parse EXIF data into ExifMetadata format
    */
-  private parseExifData(exifData: any): ExifMetadata {
+  private parseExifData(exifData: RawExifRecord): ExifMetadata {
     const result: ExifMetadata = {};
 
     // Extract capture date/time
