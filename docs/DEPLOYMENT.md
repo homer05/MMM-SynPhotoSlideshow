@@ -1,7 +1,10 @@
 # Deployment (mm2) – IR50 staging swap
 
+**Release flow overview:** [RELEASE_PROCESS.md](RELEASE_PROCESS.md)  
+**Pilot status:** [GATE4_PILOT_REPORT.md](GATE4_PILOT_REPORT.md)
+
 **Do not execute on mm2 until Gate 4 is explicitly approved.**  
-This document was verified as a command sequence on the development PC (Windows, Node 22, temporary copy). It was **not** run on `mm2`. Native ARM64 modules must be installed on the Pi. Do not copy a Windows `node_modules` tree.
+This document was verified as a command sequence on the development PC (Windows, Node 22, temporary copy). It was **not** run on `mm2` from the development PC. Native ARM64 modules must be installed on the Pi. Do not copy a Windows `node_modules` tree.
 
 ## Target host
 
@@ -36,11 +39,11 @@ Left untouched until `mm` is stopped, then renamed or moved, never deleted:
 
 `package.json` `postinstall` is `npm run build` (`rollup -c`). `rollup` and `typescript` are devDependencies.
 
-| Command                                      | Result on the dev-PC temp copy                                                                 |
-| -------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `npm ci --omit=dev`                          | **Exit 1.** postinstall cannot find `rollup`. Do not use this as the install.                 |
-| `npm ci` then `npm run build`                | **Exit 0.** Produces `MMM-SynPhotoSlideshow.js` and `node_helper.js`.                          |
-| `npm prune --omit=dev` after that build      | **Exit 0.** axios, sharp and exiftool-vendored remain. rollup and typescript are removed.     |
+| Command                                 | Result on the dev-PC temp copy                                                            |
+| --------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `npm ci --omit=dev`                     | **Exit 1.** postinstall cannot find `rollup`. Do not use this as the install.             |
+| `npm ci` then `npm run build`           | **Exit 0.** Produces `MMM-SynPhotoSlideshow.js` and `node_helper.js`.                     |
+| `npm prune --omit=dev` after that build | **Exit 0.** axios, sharp and exiftool-vendored remain. rollup and typescript are removed. |
 
 Run tests **before** `npm prune --omit=dev`. Prune removes Jest and TypeScript.
 

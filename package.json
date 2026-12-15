@@ -4,7 +4,7 @@
   "description": "Display fullscreen slideshows from Synology Photos on MagicMirror². Perfect for a dynamic photo frame!",
   "repository": {
     "type": "git",
-    "url": "https://github.com/spydersoft-consulting/MMM-SynPhotoSlideshow"
+    "url": "https://github.com/homer05/MMM-SynPhotoSlideshow.git"
   },
   "keywords": [
     "magicmirror",

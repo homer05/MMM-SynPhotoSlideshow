@@ -317,8 +317,9 @@ Based on:
 
 ### Links
 
-- **Repository**: https://github.com/spydersoft-consulting/MMM-SynPhotoSlideshow
+- **Repository**: https://github.com/homer05/MMM-SynPhotoSlideshow
 - **Documentation**: See docs/ folder
-- **Issues**: https://github.com/spydersoft-consulting/MMM-SynPhotoSlideshow/issues
+- **Issues**: https://github.com/homer05/MMM-SynPhotoSlideshow/issues
+- **Original project**: https://github.com/spydersoft-consulting/MMM-SynPhotoSlideshow
 
-[2.0.0]: https://github.com/spydersoft-consulting/MMM-SynPhotoSlideshow/releases/tag/v2.0.0
+[2.0.0]: https://github.com/homer05/MMM-SynPhotoSlideshow/releases/tag/v2.0.0
