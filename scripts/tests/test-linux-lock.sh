@@ -236,15 +236,41 @@ for signal in INT TERM; do
   ok "linux-lock-released-by-$signal"
 done
 
+assert_no_lock_fd() {
+  local pid=$1
+  local lock=$2
+  local label=$3
+  local fd link target
+  [[ -d "/proc/$pid/fd" ]] || fail "$label: /proc/$pid/fd missing"
+  for fd in "/proc/$pid/fd"/*; do
+    [[ -e "$fd" || -L "$fd" ]] || continue
+    link="$(readlink "$fd" 2>/dev/null || true)"
+    target="$(readlink -f "$fd" 2>/dev/null || true)"
+    if [[ "$link" == "$lock" || "$target" == "$(readlink -f "$lock")" ]]; then
+      fail "$label pid $pid still references lock FD ($fd -> $link)"
+    fi
+  done
+}
+
 start_holder inherited child
-child="$HOLDER_PID"
+parent="$HOLDER_PID"
 wait_held "$WORK/inherited.out"
-wait_exited "$child" "inherited-parent"
+wait_exited "$parent" "inherited-parent"
 [[ -f "$WORK/inherited.release.child" ]]
 child_pid="$(tr -d '[:space:]' <"$WORK/inherited.release.child")"
 kill -0 "$child_pid" 2>/dev/null || fail "detached child exited before the lock check"
+# Parent is gone; non-mutating child must still be alive and must not hold the OFD.
+assert_no_lock_fd "$child_pid" "$WORK/inherited.lock" "detached-child"
+# Any remaining bash wrapper around the child would also be a failure.
+if [[ -r "/proc/$child_pid/comm" ]]; then
+  child_comm="$(tr -d '[:space:]' <"/proc/$child_pid/comm")"
+  [[ "$child_comm" != bash ]] || fail "async bash wrapper still alive with pid $child_pid"
+fi
 wait_lock_free "$WORK/inherited.lock"
+# Second acquire succeeded while the background child is still running.
+kill -0 "$child_pid" 2>/dev/null || fail "detached child exited before second lock proof"
 kill -9 "$child_pid" 2>/dev/null || true
+wait "$child_pid" 2>/dev/null || true
 ok "linux-lock-not-inherited-by-child"
 
 mkdir -p "$WORK/race-src" "$WORK/race-dst"

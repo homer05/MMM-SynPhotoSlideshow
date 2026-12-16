@@ -754,17 +754,23 @@ ir53_close_fd() {
 ir53_without_lock_fds() {
   # Only for long-lived non-transactional children such as PM2. Mutating
   # helpers must not use this; they keep the flock open-file-description.
-  # exec replaces the subshell so no wrapper retains the lock FD after spawn
-  # (including when this helper is backgrounded with &).
+  #
+  # Backgrounding a bash function (`f &`) creates an async wrapper that keeps
+  # every inherited FD while it waits. A nested `( close; exec )` still leaves
+  # that wrapper holding the lock OFD. Command substitution has the same shape.
+  # When we are already in a subshell (BASHPID != $$), close our FD copy and
+  # exec the payload so no wrapper remains. In the deploy parent, only the
+  # child process drops the FD via redirection.
   if [[ -z "${IR53_LOCK_FD:-}" ]]; then
     "$@"
     return $?
   fi
   local held="${IR53_LOCK_FD}"
-  (
+  if [[ "${BASHPID:-$$}" != "$$" ]]; then
     ir53_close_fd "$held" out
     exec "$@"
-  )
+  fi
+  "$@" {held}>&-
 }
 
 ir53_lock_assert() {
