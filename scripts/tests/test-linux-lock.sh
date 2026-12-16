@@ -23,13 +23,15 @@ fi
 
 command -v flock >/dev/null 2>&1 || fail "mandatory linux flock is unavailable"
 [[ -r /proc/sys/kernel/random/boot_id ]] || fail "mandatory linux boot id is unavailable"
+command -v python3 >/dev/null 2>&1 || fail "mandatory python3 launcher is unavailable"
 
 WORK="$(mktemp -d)"
 holder_pids=()
 cleanup() {
   local pid
   for pid in "${holder_pids[@]:-}"; do
-    kill -9 "$pid" 2>/dev/null || true
+    # Prefer process-group teardown so deferred sleep children cannot linger.
+    kill -9 -- "-$pid" 2>/dev/null || kill -9 "$pid" 2>/dev/null || true
   done
   rm -rf "$WORK"
 }
@@ -38,15 +40,29 @@ trap cleanup EXIT
 mkdir -p "$WORK/live" "$WORK/bin"
 printf 'canary\n' >"$WORK/live/canary.txt"
 
+# Reset SIGINT/SIGTERM to SIG_DFL in a fresh session before exec'ing bash.
+# CI runners often start the suite with SIGINT ignored; bash then cannot run
+# INT traps until the disposition is restored outside of bash itself.
+cat >"$WORK/bin/signal-launch.py" <<'EOF'
+#!/usr/bin/env python3
+import os
+import signal
+import sys
+
+signal.signal(signal.SIGINT, signal.SIG_DFL)
+signal.signal(signal.SIGTERM, signal.SIG_DFL)
+os.setsid()
+os.execvp(sys.argv[1], sys.argv[1:])
+EOF
+chmod +x "$WORK/bin/signal-launch.py"
+
 cat >"$WORK/bin/hold.sh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
-# Parents that ignore SIGINT (common in CI runners) pass SIG_IGN to children.
-# Reset to default before installing the release trap so INT is deliverable.
-trap - INT TERM
 # shellcheck source=release-common.sh
 source "$1"
 ir53_deploy_lock_acquire "$2" "$3"
+# Trap after lock acquire so release runs on INT/TERM.
 trap 'ir53_deploy_lock_release || true; exit 0' INT TERM
 printf 'HELD\n'
 if [[ "${5:-}" == child ]]; then
@@ -54,9 +70,19 @@ if [[ "${5:-}" == child ]]; then
   printf '%s\n' "$!" >"$4.child"
   exit 0
 fi
+# Interruptible wait: bash defers INT traps while waiting on an external sleep
+# child. A timed builtin read is interrupted and the trap runs immediately.
+ready_fifo="$4.ready-fifo"
+rm -f "$ready_fifo"
+mkfifo "$ready_fifo"
+exec 7<>"$ready_fifo"
+rm -f "$ready_fifo"
+printf 'SIGNAL_READY\n'
 while [[ ! -f "$4" ]]; do
-  sleep 0.05
+  read -r -t 0.05 -u 7 _ || true
 done
+exec 7<&-
+exec 7>&-
 EOF
 chmod +x "$WORK/bin/hold.sh"
 
@@ -72,6 +98,44 @@ wait_held() {
   fail "lock holder did not acquire"
 }
 
+wait_signal_ready() {
+  local out=$1
+  local _attempt
+  for _attempt in $(seq 1 50); do
+    if [[ -f "$out" ]] && grep -q SIGNAL_READY "$out"; then
+      return 0
+    fi
+    sleep 0.05
+  done
+  fail "lock holder did not confirm signal readiness"
+}
+
+dump_proc_best_effort() {
+  local pid=$1
+  if [[ ! -r "/proc/$pid/status" ]]; then
+    printf 'proc status unavailable for %s\n' "$pid" >&2
+    return 0
+  fi
+  cat "/proc/$pid/status" >&2 || true
+  # /proc/PID/syscall is often unreadable on hardened runners (EPERM).
+  # Never let that optional diagnostic change the failure exit path.
+  local syscall_line=""
+  set +e
+  syscall_line="$(cat "/proc/$pid/syscall" 2>/dev/null)"
+  set -e
+  if [[ -n "$syscall_line" ]]; then
+    printf 'syscall: %s\n' "$syscall_line" >&2
+  else
+    printf 'syscall: (unavailable)\n' >&2
+  fi
+  if [[ -r "/proc/$pid/stat" ]]; then
+    printf 'stat: ' >&2
+    cat "/proc/$pid/stat" >&2 || true
+    printf '\n' >&2
+  fi
+  return 0
+}
+
 wait_exited() {
   local pid=$1
   local label=$2
@@ -83,16 +147,11 @@ wait_exited() {
     fi
     sleep 0.05
   done
-  if [[ -r "/proc/$pid/status" ]]; then
-    printf 'FAIL %s process %s still running. status:\n' "$label" "$pid" >&2
-    cat "/proc/$pid/status" >&2 || true
-    if [[ -r "/proc/$pid/syscall" ]]; then
-      printf 'syscall: ' >&2
-      cat "/proc/$pid/syscall" >&2 || true
-    fi
-  else
-    printf 'FAIL %s process %s still running and /proc status is unavailable\n' "$label" "$pid" >&2
-  fi
+  printf 'FAIL %s process %s still running.\n' "$label" "$pid" >&2
+  dump_proc_best_effort "$pid"
+  # Tear down the whole session/group before exiting so later tests stay clean.
+  kill -9 -- "-$pid" 2>/dev/null || kill -9 "$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
   exit 1
 }
 
@@ -129,11 +188,18 @@ reject_second() {
 start_holder() {
   local name=$1
   local mode=${2:-wait}
-  # New session so inherited SIG_IGN from the suite runner cannot swallow INT.
-  setsid bash "$WORK/bin/hold.sh" "$ROOT/scripts/release-common.sh" \
+  python3 "$WORK/bin/signal-launch.py" bash "$WORK/bin/hold.sh" \
+    "$ROOT/scripts/release-common.sh" \
     "$WORK/$name.lock" "$WORK/live" "$WORK/$name.release" "$mode" >"$WORK/$name.out" &
   HOLDER_PID=$!
   holder_pids+=("$HOLDER_PID")
+}
+
+signal_holder() {
+  local signal=$1
+  local pid=$2
+  # Deliver to the process group led by the setsid holder so every member sees it.
+  kill "-$signal" -- "-$pid" 2>/dev/null || kill "-$signal" "$pid"
 }
 
 release_holder() {
@@ -154,7 +220,7 @@ ok "linux-lock-excluded-then-acquired"
 start_holder killed
 killed="$HOLDER_PID"
 wait_held "$WORK/killed.out"
-kill -9 "$killed"
+kill -9 -- "-$killed" 2>/dev/null || kill -9 "$killed"
 wait_exited "$killed" "sigkill-holder"
 wait_lock_free "$WORK/killed.lock"
 ok "linux-lock-released-by-sigkill"
@@ -163,7 +229,8 @@ for signal in INT TERM; do
   start_holder "sig-$signal"
   pid="$HOLDER_PID"
   wait_held "$WORK/sig-$signal.out"
-  kill "-$signal" "$pid"
+  wait_signal_ready "$WORK/sig-$signal.out"
+  signal_holder "$signal" "$pid"
   wait_exited "$pid" "sig$signal-holder"
   wait_lock_free "$WORK/sig-$signal.lock"
   ok "linux-lock-released-by-$signal"
