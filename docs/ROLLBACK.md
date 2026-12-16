@@ -1,5 +1,35 @@
 # Rollback (mm2) – IR50 directory swap
 
+**IR53 Phase 4:** `scripts/rollback-release.sh` can roll back an isolated mock.
+Productive execution stays refused until a separate Gate 5 review. Until that
+review, the manual procedure below remains the procedure for `mm2`. Do not run
+it from the development PC. The failed release tree is kept. Runtime data
+moves by rename. An existing destination is not overwritten. Unknown files are
+not deleted. The current playback directory moves with the allowlist; an older
+snapshot is not restored over it.
+
+The script is not a substitute for this procedure and does not lift the
+productive deployment lock.
+
+```bash
+# Future mm2 command. Do not run until Gate 5.
+# scripts/rollback-release.sh \
+#   --live /home/pi/MagicMirror/modules/MMM-SynPhotoSlideshow \
+#   --backup-root /home/pi/mm2-release-backups \
+#   --state-dir /home/pi/mm2-release/state \
+#   --lock-file /home/pi/mm2-release/deploy.lock \
+#   --deployment-id <recorded-id> \
+#   --guard-proof /home/pi/mm2-release/guard-proof \
+#   --log-file /home/pi/.pm2/logs/mm-out.log \
+#   --previous \
+#   --confirm
+```
+
+`--previous` is only for a deployment that already reached `COMMITTED`. A
+failed deployment is resumed without `--previous`. `--dry-run` prints the id
+and changes nothing. An interrupted rollback is the same command again. It
+continues recorded operations and does not start a second transaction.
+
 **Only after an approved deploy.** This release does not deploy and does not run anything on `mm2`.
 
 Rollback is a rename plus moving runtime data back. There is no `rm -rf`, no `cp -a` of `img_cache`, and no `rsync` onto a live tree.
