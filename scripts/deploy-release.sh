@@ -652,6 +652,7 @@ ir53_assert_transaction_layout "$LIVE" "$LOCK_FILE" "$STATE_DIR" "$BACKUP_ROOT"
 COMMIT="$(ir53_manifest_commit)"
 [[ -n "$COMMIT" ]] || ir53_die "prepared manifest has no commit"
 ir53_restore_test_injection
+ir53_require_tooling "$LIVE" "$STAGING"
 
 if (( DRY == 1 )); then
   ir53_verify_release_tree

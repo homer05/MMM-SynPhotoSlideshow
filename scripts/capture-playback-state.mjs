@@ -17,6 +17,7 @@ const SOURCE_FILES = [
 
 const babelOptions = (sourcePath) => ({
   filename: sourcePath,
+  cwd: repoRoot,
   babelrc: false,
   configFile: false,
   presets: [

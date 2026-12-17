@@ -85,3 +85,31 @@ Jest printed one non-failing worker teardown warning (`force exited`) after the 
 ## Safety honored this RC
 
 No real Synology credentials, no production MagicMirror edits, no `git push`, no mm2 deploy.
+
+The paragraph above records Gate 3. A later production deployment is recorded in the next section. Gate 3 itself did not deploy to `mm2`.
+
+## Production record after Gate 3 (IR53-PROD-01)
+
+| Item                                        | Result                                                                                                                               |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Release                                     | `v2.0.0-mm2.2-rc.1`                                                                                                                  |
+| Commit                                      | `7931602e380a2a6ff4a92b200a54c7bf9cedbf11`                                                                                           |
+| Host                                        | `mm2`                                                                                                                                |
+| Transaction result                          | `COMMITTED`                                                                                                                          |
+| Playback data, image cache, Sonos           | Preserved                                                                                                                            |
+| First attempt                               | Refused in the deployment control worktree: `@babel/core` was not installed there. Staging dependencies were already present.        |
+| Recovery                                    | After `npm ci` in the control worktree, recovery on `mm2` used `cp -a --reflink=auto`; the same transaction then reached `COMMITTED` |
+| Productive rollback of this deployment      | **Not performed**                                                                                                                    |
+| Real power-loss test                        | **Not performed**                                                                                                                    |
+| `scripts/GATE5_APPROVED` in this repository | Absent                                                                                                                               |
+
+Details and the control-worktree `npm ci` rule: [DEPLOYMENT.md](DEPLOYMENT.md).
+
+## Known open findings
+
+These findings stay open. This change does not investigate or modify them.
+
+| Finding | Status                                                                                                                                                                                                                                                        |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| IR52    | Open dependency-security finding. Residual production `npm audit` risk (`sharp`, `exiftool-vendored`, and related majors) remains unfixed. This change does not apply dependency upgrades or `audit fix --force`. See [SECURITY_AUDIT.md](SECURITY_AUDIT.md). |
+| IR59    | Open. Jest worker handles can remain after the suite has passed. The test result and a normal process exit are reported separately. See IR53-A13 in [IR53-deployment-architecture.md](adr/IR53-deployment-architecture.md).                                   |

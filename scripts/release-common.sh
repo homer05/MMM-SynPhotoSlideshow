@@ -27,6 +27,29 @@ ir53_node() {
   printf '%s\n' "${IR53_NODE:-node}"
 }
 
+# Resolve capture tooling from this worktree before any lock, journal, or PM2
+# change. Staging and live node_modules are not consulted.
+ir53_require_tooling() {
+  local live=${1:-}
+  local staging=${2:-}
+  local root
+  root="$(cd "$IR53_LIB_DIR/.." && pwd)"
+  if [[ -n "$live" && -n "$staging" ]]; then
+    "$(ir53_node)" "$IR53_LIB_DIR/tooling-preflight.mjs" \
+      --control-root "$root" --live "$live" --staging "$staging" \
+      || ir53_die "deployment tooling dependencies are incomplete"
+    return 0
+  fi
+  if [[ -n "$live" ]]; then
+    "$(ir53_node)" "$IR53_LIB_DIR/tooling-preflight.mjs" \
+      --control-root "$root" --live "$live" \
+      || ir53_die "deployment tooling dependencies are incomplete"
+    return 0
+  fi
+  "$(ir53_node)" "$IR53_LIB_DIR/tooling-preflight.mjs" --control-root "$root" \
+    || ir53_die "deployment tooling dependencies are incomplete"
+}
+
 ir53_durable() {
   # Mutating Node I/O inherits the deployment lock FD. Closing it here would
   # leave a rename unprotected if the parent is SIGKILLed mid-mutation.
