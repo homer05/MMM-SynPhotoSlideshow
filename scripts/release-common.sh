@@ -1075,6 +1075,9 @@ ir53_chain_show() {
 ir53_chain_lookup_id() {
   local deployment_id=$1
   local file=$2
+  # Single quotes are required. The Node program uses ${...} template literals.
+  # Double quotes would let the shell expand them before Node starts.
+  # shellcheck disable=SC2016
   "$(ir53_node)" -e '
 const fs = require("node:fs");
 const id = process.argv[1];
