@@ -17,6 +17,46 @@ rollback compatibility on the effective data path; health check with a new
 process identity and successful ACK; real PM2 guard wiring on `mm2`. See the
 ADR table. Do not mark these passed without evidence.
 
+**Productive deployment of `v2.0.0-mm2.2-rc.1`:** commit
+`7931602e380a2a6ff4a92b200a54c7bf9cedbf11` was deployed on `mm2` and reached
+`COMMITTED`. Playback data, the image cache, and the Sonos process were
+preserved. The first attempt stopped because the separate deployment control
+worktree had no `@babel/core`. The staging tree already had its own
+dependencies. After `npm ci` in the control worktree, recovery on `mm2`
+used `cp -a --reflink=auto`, and the same transaction then reached
+`COMMITTED`. This repository still has no `scripts/GATE5_APPROVED` file. A
+productive rollback of this deployment was **not performed**. A real
+power-loss test was **not performed**.
+
+## Control-worktree tooling
+
+`deploy-release.sh` and `rollback-release.sh` run from a git worktree that is
+neither the staging tree nor the live module. `scripts/capture-playback-state.mjs`
+loads `@babel/core`, `@babel/preset-typescript`, and `@babel/preset-env` by
+Node ESM resolution from that worktree. Packages installed only under staging
+or live are invisible to that resolution.
+
+Install the tooling in the control worktree itself, from the lockfile, with no
+dependency upgrade:
+
+```bash
+cd /path/to/control-worktree
+npm ci
+```
+
+`node_modules` in that worktree is a real directory created by `npm ci`. It is
+not a symlink to staging or to the live module. `npm update` is not part of
+deployment.
+
+Before a dry-run is accepted, and before a confirming deploy or rollback
+acquires the deployment lock, stops PM2, or writes transaction state, both
+scripts resolve those three packages from the control worktree. ESM resolution
+uses `scripts/capture-playback-state.mjs` as the parent. Package resolution
+uses the control worktree `package.json`, which is also Babel's `cwd`. A
+missing package, a `node_modules` symlink, or a package that resolves inside
+staging or live refuses the run. Existing transaction files and the lock are
+left as they were, including when the run is a resume.
+
 **Release flow overview:** [RELEASE_PROCESS.md](RELEASE_PROCESS.md)  
 **Pilot status:** [GATE4_PILOT_REPORT.md](GATE4_PILOT_REPORT.md)
 

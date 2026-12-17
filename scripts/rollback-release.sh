@@ -413,6 +413,7 @@ ir53_advance() {
 }
 
 ir53_restore_test_injection
+ir53_require_tooling "$LIVE"
 ir53_require_known_deployment
 if (( DRY == 1 )); then
   ir53_verify_pm2_guard "$GUARD_PROOF" "$LIVE" "$LOCK_FILE" files-only

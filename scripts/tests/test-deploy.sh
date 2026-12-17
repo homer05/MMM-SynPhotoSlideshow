@@ -1771,4 +1771,118 @@ expect_fail run_deploy "$health_fail"
 state_is "$health_fail" ROLLBACK_REQUIRED
 ok "health-check-failed"
 
+node "$ROOT/scripts/tooling-preflight.mjs" \
+  --control-root "$ROOT" --live "$WORK" --staging "$WORK" \
+  >"$WORK/tooling-ok.out" 2>"$WORK/tooling-ok.err"
+[[ ! -s "$WORK/tooling-ok.err" ]]
+ok "tooling-preflight-installed"
+
+bare="$WORK/tooling-missing"
+setup_sandbox "$bare"
+mkdir -p "$bare/scripts"
+cp -a "$ROOT/scripts/." "$bare/scripts/"
+cp "$ROOT/package.json" "$bare/package.json"
+mkdir -p "$bare/staging/node_modules/@babel/core" \
+  "$bare/staging/node_modules/@babel/preset-typescript" \
+  "$bare/staging/node_modules/@babel/preset-env"
+printf '%s\n' '{"name":"@babel/core","version":"0.0.0","main":"index.js"}' >"$bare/staging/node_modules/@babel/core/package.json"
+printf '%s\n' 'module.exports = {};' >"$bare/staging/node_modules/@babel/core/index.js"
+printf '%s\n' '{"name":"@babel/preset-typescript","version":"0.0.0","main":"index.js"}' >"$bare/staging/node_modules/@babel/preset-typescript/package.json"
+printf '%s\n' 'module.exports = {};' >"$bare/staging/node_modules/@babel/preset-typescript/index.js"
+printf '%s\n' '{"name":"@babel/preset-env","version":"0.0.0","main":"index.js"}' >"$bare/staging/node_modules/@babel/preset-env/package.json"
+printf '%s\n' 'module.exports = {};' >"$bare/staging/node_modules/@babel/preset-env/index.js"
+printf 'COMMITTED\n' >"$bare/tx/state/deployment-state"
+printf '%s\n' '{"deploymentId":"dep-keep"}' >"$bare/tx/state/deployment.json"
+printf '%s\n' '{"phase":"intent","previousDeploymentId":"dep-keep"}' >"$bare/tx/state/transaction-handoff.json"
+mkdir -p "$bare/tx/deploy.lock"
+printf 'held\n' >"$bare/tx/deploy.lock/owner"
+: >"$bare/pm2.log"
+bare_live="$(node "$ROOT/scripts/durable-io.mjs" sha256 "$bare/live/canary.txt")"
+bare_state="$(node "$ROOT/scripts/durable-io.mjs" sha256 "$bare/tx/state/deployment-state")"
+bare_record="$(node "$ROOT/scripts/durable-io.mjs" sha256 "$bare/tx/state/deployment.json")"
+bare_handoff="$(node "$ROOT/scripts/durable-io.mjs" sha256 "$bare/tx/state/transaction-handoff.json")"
+bare_lock="$(node "$ROOT/scripts/durable-io.mjs" sha256 "$bare/tx/deploy.lock/owner")"
+assert_bare_unchanged() {
+  [[ "$(node "$ROOT/scripts/durable-io.mjs" sha256 "$bare/live/canary.txt")" == "$bare_live" ]]
+  [[ "$(node "$ROOT/scripts/durable-io.mjs" sha256 "$bare/tx/state/deployment-state")" == "$bare_state" ]]
+  [[ "$(node "$ROOT/scripts/durable-io.mjs" sha256 "$bare/tx/state/deployment.json")" == "$bare_record" ]]
+  [[ "$(node "$ROOT/scripts/durable-io.mjs" sha256 "$bare/tx/state/transaction-handoff.json")" == "$bare_handoff" ]]
+  [[ "$(node "$ROOT/scripts/durable-io.mjs" sha256 "$bare/tx/deploy.lock/owner")" == "$bare_lock" ]]
+  [[ ! -s "$bare/pm2.log" ]]
+  [[ ! -e "$bare/tx/state/blocking" ]]
+  [[ ! -e "$bare/tx/state/deploy-journal.log" ]]
+}
+run_bare_deploy() {
+  PM2_LOG="$bare/pm2.log" DISPLAY_LOG="$bare/mm.log" IR53_PM2_BIN="$bare/pm2" \
+    IR53_BOOT_ID_FILE="$bare/boot-id" IR53_TEST_ROOT="$bare" \
+    PM2_SCRIPT="$bare/opt/pm2-mm.sh" PM2_MM_PID=7100 \
+    bash "$bare/scripts/deploy-release.sh" \
+      --live "$bare/live" --staging "$bare/staging" \
+      --backup-root "$bare/backups" --state-dir "$bare/tx/state" \
+      --lock-file "$bare/tx/deploy.lock" --deployment-id dep-tool \
+      --guard-proof "$bare/proof" --log-file "$bare/mm.log" \
+      --isolated-mock --confirm "$@"
+}
+run_bare_rollback() {
+  PM2_LOG="$bare/pm2.log" DISPLAY_LOG="$bare/mm.log" IR53_PM2_BIN="$bare/pm2" \
+    IR53_BOOT_ID_FILE="$bare/boot-id" IR53_TEST_ROOT="$bare" \
+    PM2_SCRIPT="$bare/opt/pm2-mm.sh" PM2_MM_PID=7100 \
+    bash "$bare/scripts/rollback-release.sh" \
+      --live "$bare/live" --backup-root "$bare/backups" \
+      --state-dir "$bare/tx/state" --lock-file "$bare/tx/deploy.lock" \
+      --deployment-id dep-keep --guard-proof "$bare/proof" --log-file "$bare/mm.log" \
+      --isolated-mock --confirm --previous "$@"
+}
+set +e
+run_bare_deploy --dry-run >"$bare/dry.out" 2>"$bare/dry.err"
+bare_dry_status=$?
+set -e
+[[ "$bare_dry_status" -ne 0 ]]
+grep -q 'node_modules is missing in the control worktree' "$bare/dry.err"
+grep -q 'deployment tooling dependencies are incomplete' "$bare/dry.err"
+[[ ! -s "$bare/dry.out" ]]
+assert_bare_unchanged
+ok "tooling-missing-dry-run-deploy"
+set +e
+run_bare_deploy >"$bare/deploy.out" 2>"$bare/deploy.err"
+bare_deploy_status=$?
+set -e
+[[ "$bare_deploy_status" -ne 0 ]]
+grep -q 'node_modules is missing in the control worktree' "$bare/deploy.err"
+assert_bare_unchanged
+ok "tooling-missing-deploy"
+set +e
+run_bare_rollback --dry-run >"$bare/rb-dry.out" 2>"$bare/rb-dry.err"
+bare_rb_dry_status=$?
+set -e
+[[ "$bare_rb_dry_status" -ne 0 ]]
+grep -q 'node_modules is missing in the control worktree' "$bare/rb-dry.err"
+assert_bare_unchanged
+ok "tooling-missing-dry-run-rollback"
+set +e
+run_bare_rollback >"$bare/rb.out" 2>"$bare/rb.err"
+bare_rb_status=$?
+set -e
+[[ "$bare_rb_status" -ne 0 ]]
+grep -q 'node_modules is missing in the control worktree' "$bare/rb.err"
+assert_bare_unchanged
+ok "tooling-missing-rollback"
+
+linkroot="$WORK/tooling-link"
+mkdir -p "$linkroot"
+cp "$ROOT/package.json" "$linkroot/package.json"
+if node -e 'const fs=require("fs"); fs.symlinkSync(process.argv[1], process.argv[2], "junction")' \
+  "$ROOT/node_modules" "$linkroot/node_modules"; then
+  set +e
+  node "$ROOT/scripts/tooling-preflight.mjs" --control-root "$linkroot" \
+    >"$linkroot/out" 2>"$linkroot/err"
+  link_status=$?
+  set -e
+  [[ "$link_status" -ne 0 ]]
+  grep -q 'node_modules is a symlink' "$linkroot/err"
+  ok "tooling-preflight-rejects-symlink"
+else
+  printf 'NOTE tooling-preflight-symlink NOT TESTED (symlink creation failed)\n'
+fi
+
 printf 'deploy tests passed\n'
