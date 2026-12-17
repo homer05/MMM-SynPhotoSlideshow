@@ -678,7 +678,7 @@ ir53_write_state() {
   local state=$2
   local file
   file="$(ir53_state_file "$dir")"
-  printf '%s\n' "$state" | ir53_durable atomic-write "$file" >/dev/null
+  printf '%s\n' "$state" | ir53_durable atomic-write "$file" >/dev/null || return $?
 }
 
 ir53_write_identity() {
@@ -1070,6 +1070,66 @@ ir53_chain_run() {
 ir53_chain_show() {
   local backup_root=$1
   ir53_chain_node show "$(ir53_host_path "$(ir53_chain_path "$backup_root")")"
+}
+
+ir53_chain_lookup_id() {
+  local deployment_id=$1
+  local file=$2
+  "$(ir53_node)" -e '
+const fs = require("node:fs");
+const id = process.argv[1];
+const chainFile = process.argv[2];
+let chain;
+try {
+  chain = JSON.parse(fs.readFileSync(chainFile, "utf8"));
+} catch (error) {
+  process.stderr.write(`${error.message}\n`);
+  process.exit(1);
+}
+if (!chain || typeof chain.livePath !== "string" || !chain.entries || typeof chain.entries !== "object") {
+  process.stderr.write("ambiguous deployment chain\n");
+  process.exit(1);
+}
+let present = "0";
+if (Object.prototype.hasOwnProperty.call(chain.entries, id)) {
+  present = "1";
+}
+process.stdout.write(`${present}\n`);
+' "$deployment_id" "$(ir53_host_path "$file")"
+}
+
+ir53_reject_historical_deployment_id() {
+  local backup_root=$1
+  local deployment_id=$2
+  local file output status
+  file="$(ir53_chain_path "$backup_root")"
+  if [[ ! -e "$file" ]]; then
+    return 0
+  fi
+  [[ -f "$file" && ! -L "$file" ]] || ir53_die "deployment chain lookup failed"
+  if [[ "${IR53_TEST_MODE:-}" == 1 && "${IR53_INJECT_FAILPOINT:-}" == chain-lookup ]]; then
+    printf 'chain read failed\n' >&2
+    ir53_die "deployment chain lookup failed"
+  fi
+  if [[ "${IR53_TEST_MODE:-}" == 1 && "${IR53_INJECT_FAILPOINT:-}" == chain-lookup-output ]]; then
+    output="maybe"
+    status=0
+  else
+    set +e
+    output="$(ir53_chain_lookup_id "$deployment_id" "$file" 2>&1)"
+    status=$?
+    set -e
+  fi
+  if [[ "$status" -ne 0 ]]; then
+    printf '%s\n' "$output" >&2
+    ir53_die "deployment chain lookup failed"
+  fi
+  output="$(printf '%s' "$output" | tr -d '[:space:]')"
+  case "$output" in
+    0) return 0 ;;
+    1) ir53_die "deployment id already used in the deployment chain" ;;
+    *) ir53_die "deployment chain lookup returned an ambiguous result" ;;
+  esac
 }
 
 ir53_chain_open_current() {

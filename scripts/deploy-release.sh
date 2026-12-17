@@ -89,6 +89,9 @@ ir53_verify_release_tree() {
 ir53_failpoint() {
   local name=$1
   if [[ "${IR53_TEST_MODE:-}" == 1 && "${IR53_INJECT_FAILPOINT:-}" == "$name" ]]; then
+    if [[ -n "${IR53_FAILPOINT_MARKER:-}" ]]; then
+      printf '%s\n' "$name" >"$IR53_FAILPOINT_MARKER"
+    fi
     kill -9 "$BASHPID"
   fi
 }
@@ -156,28 +159,283 @@ ir53_require_compatible() {
   fi
 }
 
+ir53_handoff_file() {
+  printf '%s\n' "$STATE_DIR/transaction-handoff.json"
+}
+
+ir53_handoff_field() {
+  local field=$1
+  local file
+  file="$(ir53_handoff_file)"
+  [[ -f "$file" ]] || return 1
+  sed -n "s/.*\"$field\"[[:space:]]*:[[:space:]]*\"\\([^\"]*\\)\".*/\\1/p" "$file" | head -n 1
+}
+
+ir53_handoff_io_fail() {
+  local name=$1
+  if [[ "${IR53_TEST_MODE:-}" == 1 && "${IR53_INJECT_FAILPOINT:-}" == "io-$name" ]]; then
+    printf 'injected handoff io failure: %s\n' "$name" >&2
+    return 1
+  fi
+  return 0
+}
+
+ir53_handoff_write() {
+  local phase=$1
+  local previous_id=$2
+  local previous_state=$3
+  local payload
+  ir53_lock_assert || return $?
+  payload="$("$(ir53_node)" -e 'process.stdout.write(JSON.stringify({
+    phase: process.argv[1],
+    previousDeploymentId: process.argv[2],
+    previousState: process.argv[3],
+    nextDeploymentId: process.argv[4],
+    nextCommit: process.argv[5],
+    nextTransactionId: process.argv[6]
+  }))' "$phase" "$previous_id" "$previous_state" "$DEPLOYMENT_ID" "$COMMIT" "$TRANSACTION_ID")" || return $?
+  printf '%s\n' "$payload" | ir53_durable atomic-write "$(ir53_handoff_file)" >/dev/null || return $?
+}
+
+ir53_handoff_clear() {
+  local file
+  file="$(ir53_handoff_file)"
+  [[ -e "$file" || -L "$file" ]] || return 0
+  ir53_lock_assert || return $?
+  ir53_handoff_io_fail clear || return $?
+  rm -f -- "$file" || return $?
+  [[ ! -e "$file" && ! -L "$file" ]] || ir53_die "handoff record was not removed"
+  ir53_handoff_io_fail clear-fsync || return $?
+  # Directory fsync is required on Linux; durable-io enforces platform policy.
+  ir53_durable fsync "$STATE_DIR" >/dev/null || return $?
+}
+
+ir53_create_deployment_record() {
+  local previous payload
+  previous="$(ir53_read_installed_version "$LIVE")" || return $?
+  if [[ -z "$TRANSACTION_ID" ]]; then
+    TRANSACTION_ID="$("$(ir53_node)" -e 'process.stdout.write(require("node:crypto").randomBytes(16).toString("hex"))')" || return $?
+  fi
+  payload="$("$(ir53_node)" -e 'process.stdout.write(JSON.stringify({deploymentId:process.argv[1],commit:process.argv[2],transactionId:process.argv[3],previousIdentity:process.argv[4]}))' \
+    "$DEPLOYMENT_ID" "$COMMIT" "$TRANSACTION_ID" "$previous")" || return $?
+  ir53_handoff_io_fail record || return $?
+  printf '%s\n' "$payload" | ir53_durable atomic-write "$STATE_DIR/deployment.json" >/dev/null || return $?
+}
+
+ir53_archive_fsync() {
+  local src=$1
+  local dest=$2
+  ir53_handoff_io_fail archive-fsync || return $?
+  ir53_fsync_moved "$src" "$dest" || return $?
+}
+
+ir53_archive_deploy_journal() {
+  local journal="$STATE_DIR/deploy-journal.log"
+  local previous_id dest
+  previous_id="$(ir53_handoff_field previousDeploymentId)" || ir53_die "journal archive has no handoff provenance"
+  [[ -n "$previous_id" ]] || ir53_die "journal archive has no handoff provenance"
+  dest="$STATE_DIR/deploy-journal.${previous_id}.log"
+  ir53_lock_assert || return $?
+  if [[ -L "$journal" || -L "$dest" ]]; then
+    ir53_die "journal archive path is a symlink"
+  fi
+  if [[ -e "$dest" && -e "$journal" ]]; then
+    ir53_die "ambiguous journal archive"
+  fi
+  if [[ -e "$dest" ]]; then
+    [[ -f "$dest" ]] || ir53_die "journal archive is not a regular file"
+    [[ ! -e "$journal" ]] || ir53_die "ambiguous journal archive"
+    # Rename already happened. Finish the durable fsync before phase advance.
+    ir53_archive_fsync "$journal" "$dest" || return $?
+    return 0
+  fi
+  [[ -f "$journal" ]] || ir53_die "journal archive evidence is missing"
+  ir53_reject_symlink_components "$journal" || return $?
+  ir53_reject_symlink_components "$(dirname "$dest")" || return $?
+  command mv -- "$journal" "$dest" || return $?
+  [[ ! -e "$journal" && -f "$dest" ]] || ir53_die "journal archive rename validation failed"
+  ir53_failpoint before-handoff-archive-fsync
+  ir53_archive_fsync "$journal" "$dest" || return $?
+}
+
+ir53_handoff_step_archive() {
+  local phase previous_id previous_state
+  phase="$(ir53_handoff_field phase)" || return $?
+  [[ "$phase" == intent ]] || return 0
+  previous_id="$(ir53_handoff_field previousDeploymentId)" || return $?
+  previous_state="$(ir53_handoff_field previousState)" || return $?
+  ir53_failpoint before-handoff-archive
+  ir53_archive_deploy_journal || return $?
+  ir53_failpoint before-handoff-archive-phase
+  ir53_handoff_io_fail phase-archive || return $?
+  ir53_handoff_write journal-archived "$previous_id" "$previous_state" || return $?
+  ir53_failpoint after-handoff-archive
+}
+
+ir53_handoff_step_record() {
+  local phase previous_id previous_state
+  phase="$(ir53_handoff_field phase)" || return $?
+  [[ "$phase" == journal-archived ]] || return 0
+  previous_id="$(ir53_handoff_field previousDeploymentId)" || return $?
+  previous_state="$(ir53_handoff_field previousState)" || return $?
+  ir53_failpoint before-handoff-record
+  ir53_create_deployment_record || return $?
+  ir53_handoff_io_fail phase-record || return $?
+  ir53_handoff_write record-written "$previous_id" "$previous_state" || return $?
+  ir53_failpoint after-handoff-record
+}
+
+ir53_handoff_step_state() {
+  local phase previous_id previous_state
+  phase="$(ir53_handoff_field phase)" || return $?
+  [[ "$phase" == record-written ]] || return 0
+  previous_id="$(ir53_handoff_field previousDeploymentId)" || return $?
+  previous_state="$(ir53_handoff_field previousState)" || return $?
+  ir53_failpoint before-handoff-state-clear
+  ir53_handoff_io_fail state || return $?
+  ir53_write_state "$STATE_DIR" NONE || return $?
+  [[ "$(ir53_read_state "$STATE_DIR")" == NONE ]] || ir53_die "handoff state clear was not durable"
+  ir53_handoff_io_fail phase-state || return $?
+  ir53_handoff_write state-cleared "$previous_id" "$previous_state" || return $?
+  ir53_failpoint after-handoff-state-clear
+}
+
+ir53_handoff_step_finish() {
+  local phase
+  phase="$(ir53_handoff_field phase)" || return $?
+  [[ "$phase" == state-cleared ]] || return 0
+  ir53_failpoint before-handoff-complete
+  ir53_handoff_clear || return $?
+  ir53_failpoint after-handoff-complete
+}
+
+ir53_continue_handoff() {
+  # Resume an explicit, transaction-bound handoff. Permission to leave a
+  # terminal lifecycle comes only from the durable handoff record.
+  ir53_lock_assert
+  [[ -f "$(ir53_handoff_file)" ]] || ir53_die "transaction handoff record is missing"
+  TRANSACTION_ID="$(ir53_handoff_field nextTransactionId)"
+  [[ -n "$TRANSACTION_ID" ]] || ir53_die "handoff record has no transaction id"
+  [[ "$(ir53_handoff_field nextDeploymentId)" == "$DEPLOYMENT_ID" ]] \
+    || ir53_die "conflicting transaction handoff is pending"
+  [[ "$(ir53_handoff_field nextCommit)" == "$COMMIT" ]] \
+    || ir53_die "conflicting transaction handoff is pending"
+  ir53_handoff_step_archive || return $?
+  ir53_handoff_step_record || return $?
+  ir53_handoff_step_state || return $?
+  ir53_handoff_step_finish || return $?
+  [[ ! -e "$(ir53_handoff_file)" ]] || ir53_die "transaction handoff did not complete"
+}
+
+ir53_require_terminal_chain() {
+  local previous_id=$1
+  local previous_state=$2
+  local chain
+  chain="$(ir53_chain_path "$BACKUP_ROOT")"
+  [[ -f "$chain" && ! -L "$chain" ]] || ir53_die "terminal chain finalization is incomplete"
+  "$(ir53_node)" -e '
+const fs = require("node:fs");
+const chain = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+const id = process.argv[2];
+const state = process.argv[3];
+const entry = chain.entries && chain.entries[id];
+if (chain.openId) process.exit(2);
+if (!entry) process.exit(3);
+if (state === "COMMITTED" && (chain.activeId !== id || entry.state !== "COMMITTED")) process.exit(4);
+if (state === "ROLLED_BACK" && entry.state !== "ROLLED_BACK") process.exit(5);
+if (state !== "COMMITTED" && state !== "ROLLED_BACK") process.exit(6);
+' "$chain" "$previous_id" "$previous_state" || ir53_die "terminal chain finalization is incomplete"
+}
+
+ir53_handoff_preflight() {
+  local journal previous_id dest
+  journal="$STATE_DIR/deploy-journal.log"
+  previous_id="$(ir53_auth_field "$STATE_DIR/deployment.json" deploymentId)" || return $?
+  [[ -n "$previous_id" ]] || ir53_die "journal archive has no deployment id"
+  dest="$STATE_DIR/deploy-journal.${previous_id}.log"
+  if [[ -L "$journal" || -L "$dest" ]]; then
+    ir53_die "journal archive path is a symlink"
+  fi
+  if [[ ! -f "$journal" ]]; then
+    ir53_die "journal archive evidence is missing"
+  fi
+  if [[ -e "$dest" ]]; then
+    ir53_die "journal archive already exists"
+  fi
+}
+
+ir53_begin_next_transaction() {
+  # Explicit handoff under the deployment lock:
+  #   1) refuse unclean leftovers, historical ids, incomplete chains, archive collisions
+  #   2) durable handoff intent bound to the next transaction
+  #   3) archive journal (lock-preserving mv + durable fsync)
+  #   4) durable-write the new deployment record
+  #   5) durable-write lifecycle NONE
+  #   6) durable-clear the handoff record
+  local previous_id previous_state
+  ir53_lock_assert || return $?
+  [[ ! -e "$STATE_DIR/blocking" ]] || ir53_die "blocking marker remains from previous deployment"
+  [[ ! -e "$STATE_DIR/health-auth" ]] || ir53_die "health authorization remains from previous deployment"
+  previous_state="$(ir53_read_state "$STATE_DIR")" || return $?
+  [[ "$previous_state" == COMMITTED || "$previous_state" == ROLLED_BACK ]] \
+    || ir53_die "transaction handoff requires a terminal lifecycle state"
+  previous_id="$(ir53_auth_field "$STATE_DIR/deployment.json" deploymentId)" || return $?
+  ir53_reject_historical_deployment_id "$BACKUP_ROOT" "$DEPLOYMENT_ID" || return $?
+  ir53_require_terminal_chain "$previous_id" "$previous_state" || return $?
+  ir53_handoff_preflight || return $?
+  TRANSACTION_ID="$("$(ir53_node)" -e 'process.stdout.write(require("node:crypto").randomBytes(16).toString("hex"))')" || return $?
+  ir53_failpoint before-handoff-intent
+  ir53_handoff_io_fail intent || return $?
+  ir53_handoff_write intent "$previous_id" "$previous_state" || return $?
+  ir53_failpoint after-handoff-intent
+  ir53_continue_handoff || return $?
+}
+
 ir53_write_record() {
-  local previous transaction payload
   if [[ -f "$STATE_DIR/deployment.json" ]]; then
     TRANSACTION_ID="$(ir53_auth_field "$STATE_DIR/deployment.json" transactionId)"
     return 0
   fi
-  previous="$(ir53_read_installed_version "$LIVE")"
-  transaction="$("$(ir53_node)" -e 'process.stdout.write(require("node:crypto").randomBytes(16).toString("hex"))')"
-  TRANSACTION_ID="$transaction"
-  payload="$("$(ir53_node)" -e 'process.stdout.write(JSON.stringify({deploymentId:process.argv[1],commit:process.argv[2],transactionId:process.argv[3],previousIdentity:process.argv[4]}))' \
-    "$DEPLOYMENT_ID" "$COMMIT" "$transaction" "$previous")"
-  printf '%s\n' "$payload" | ir53_durable atomic-write "$STATE_DIR/deployment.json" >/dev/null
+  ir53_create_deployment_record
 }
 
-ir53_require_same_release() {
+ir53_prepare_transaction() {
+  # Resume via an explicit handoff record, return idempotently for the same
+  # COMMITTED release, or start a new handoff after a terminal lifecycle.
+  # Never discard a terminal lifecycle based solely on a LIVE/commit mismatch.
   local record="$STATE_DIR/deployment.json"
-  local recorded_id recorded_commit
-  [[ -f "$record" ]] || return 0
+  local handoff state recorded_id recorded_commit
+  ir53_lock_assert
+  handoff="$(ir53_handoff_file)"
+  state="$(ir53_read_state "$STATE_DIR")"
+  if [[ -f "$handoff" ]]; then
+    ir53_continue_handoff || return $?
+    return 0
+  fi
+  if [[ ! -f "$record" ]]; then
+    ir53_reject_historical_deployment_id "$BACKUP_ROOT" "$DEPLOYMENT_ID"
+    ir53_create_deployment_record
+    return 0
+  fi
   recorded_id="$(sed -n 's/.*"deploymentId"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$record" | head -n 1)"
   recorded_commit="$(sed -n 's/.*"commit"[[:space:]]*:[[:space:]]*"\([0-9a-f]\{40\}\)".*/\1/p' "$record" | head -n 1)"
+  if [[ "$recorded_id" == "$DEPLOYMENT_ID" && "$recorded_commit" == "$COMMIT" ]]; then
+    TRANSACTION_ID="$(ir53_auth_field "$record" transactionId)"
+    if [[ "$state" == ROLLED_BACK ]]; then
+      ir53_die "deployment id already used by a terminal transaction"
+    fi
+    return 0
+  fi
+  if [[ "$recorded_id" == "$DEPLOYMENT_ID" ]]; then
+    ir53_die "deployment id already used by a terminal transaction"
+  fi
+  if [[ "$state" == COMMITTED || "$state" == ROLLED_BACK ]]; then
+    ir53_begin_next_transaction || return $?
+    return 0
+  fi
   [[ "$recorded_id" == "$DEPLOYMENT_ID" ]] || ir53_die "resume requires the original deployment id"
   [[ "$recorded_commit" == "$COMMIT" ]] || ir53_die "resume requires the original release"
+  TRANSACTION_ID="$(ir53_auth_field "$record" transactionId)"
 }
 
 ir53_write_blocking_marker() {
@@ -407,9 +665,8 @@ ir53_deploy_lock_acquire "$LOCK_FILE" "$LIVE"
 trap 'ir53_deploy_lock_release || true' EXIT
 trap 'ir53_deploy_lock_release || true; exit 130' INT
 trap 'ir53_deploy_lock_release || true; exit 143' TERM
+ir53_prepare_transaction
 ir53_journal_init "$STATE_DIR/deploy-journal.log"
-ir53_require_same_release
-ir53_write_record
 ir53_chain_open_current "$LIVE" "$BACKUP_ROOT" "$DEPLOYMENT_ID" "$TRANSACTION_ID"
 
 for _step in 1 2 3 4 5 6 7 8 9 10 11 12; do

@@ -469,14 +469,14 @@ Ausführung bleibt bis Gate 5 gesperrt.
 Die folgenden Punkte sind **nicht bestanden**, solange kein expliziter
 Nachweis vorliegt. Isolierte Mocks und Entwickler-PC-Läufe zählen nicht.
 
-| Nachweis                                                                                     | Status                                    |
-| -------------------------------------------------------------------------------------------- | ----------------------------------------- |
-| Zwei vollständige aufeinanderfolgende Deployments mit demselben kanonischen Transaction Root | **NOT PASSED**                            |
-| Lifecycle des festen State-Verzeichnisses nach `COMMITTED` und nach `ROLLED_BACK`            | **NOT PASSED**                            |
-| Vollständige Verwendung der effektiven `DATA_DIR`- und `IMAGE_CACHE_PATH`-Werte              | **NOT PASSED**                            |
-| Rollback-Kompatibilitätsprüfung anhand des effektiven Datenpfades                            | **NOT PASSED**                            |
-| Health Check mit eindeutig neuer Prozessinstanz und erfolgreichem ACK                        | **NOT PASSED**                            |
-| Realer PM2-Guard-Nachweis (wirksame Startdefinition von `mm`)                                | **NOT PASSED** / **NOT TESTED** auf `mm2` |
+| Nachweis                                                                                     | Status                                                                  |
+| -------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| Zwei vollständige aufeinanderfolgende Deployments mit demselben kanonischen Transaction Root | Isolierter Automatiktest vorhanden; produktiver Nachweis **NOT PASSED** |
+| Lifecycle des festen State-Verzeichnisses nach `COMMITTED` und nach `ROLLED_BACK`            | Isolierter Automatiktest vorhanden; produktiver Nachweis **NOT PASSED** |
+| Vollständige Verwendung der effektiven `DATA_DIR`- und `IMAGE_CACHE_PATH`-Werte              | Isolierter Automatiktest vorhanden; produktiver Nachweis **NOT PASSED** |
+| Rollback-Kompatibilitätsprüfung anhand des effektiven Datenpfades                            | Isolierter Automatiktest vorhanden; produktiver Nachweis **NOT PASSED** |
+| Health Check mit eindeutig neuer Prozessinstanz und erfolgreichem ACK                        | **NOT PASSED**                                                          |
+| Realer PM2-Guard-Nachweis (wirksame Startdefinition von `mm`)                                | **NOT PASSED** / **NOT TESTED** auf `mm2`                               |
 
 Native Linux-Locks, SIGINT/SIGKILL und mutierende Kindprozesse bleiben unter
 Windows **NOT TESTED**; sie gelten erst nach dem externen Linux-Lauf.

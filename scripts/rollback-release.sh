@@ -197,14 +197,11 @@ ir53_move_runtime_back() {
 }
 
 ir53_check_compat() {
-  local data="" previous="" err=""
+  local data previous err=""
   previous="$BACKUP_ROOT/$DEPLOYMENT_ID"
-  if [[ -d "$LIVE/data" ]]; then
-    data="$LIVE/data"
-  elif [[ -d "$previous/data" ]]; then
-    data="$previous/data"
-  fi
-  [[ -n "$data" ]] || return 0
+  # Use the effective DATA_DIR (absolute external paths included), not only
+  # module-local live/data. Always invoke so previous-tree schema is checked.
+  data="$(ir53_effective_data_dir)"
   if [[ ! -d "$previous" ]]; then
     previous="$LIVE"
   fi
@@ -428,6 +425,9 @@ ir53_deploy_lock_acquire "$LOCK_FILE" "$LIVE"
 trap 'ir53_deploy_lock_release || true' EXIT
 trap 'ir53_deploy_lock_release || true; exit 130' INT
 trap 'ir53_deploy_lock_release || true; exit 143' TERM
+if [[ -e "$STATE_DIR/transaction-handoff.json" || -L "$STATE_DIR/transaction-handoff.json" ]]; then
+  ir53_die "transaction handoff is pending"
+fi
 ir53_journal_init "$STATE_DIR/rollback-journal.log"
 if [[ "$(ir53_read_state "$STATE_DIR")" == ROLLED_BACK ]]; then
   [[ "$(ir53_canonical "$LIVE")" == "$(ir53_auth_field "$(ir53_chain_path "$BACKUP_ROOT")" livePath)" ]] || ir53_die "chain live path mismatch"
