@@ -1,5 +1,22 @@
 # Deployment (mm2) – IR50 staging swap
 
+**IR53 Phase 4:** `scripts/prepare-release.sh`, `scripts/deploy-release.sh` and
+`scripts/rollback-release.sh` exist. Productive execution of either script is
+refused until a separate Gate 5 review. The manual procedure in this document
+remains the procedure for `mm2`. Architecture:
+[IR53-deployment-architecture.md](adr/IR53-deployment-architecture.md).
+The recovery guard is not wired into PM2 or systemd. Power-loss safety is not
+claimed. Exact later commands are in
+[RECOVERY_GUARD_RUNBOOK.md](RECOVERY_GUARD_RUNBOOK.md) and are not run from
+this phase.
+
+**Production proofs still open (not passed):** two consecutive deployments on
+the same canonical transaction root; state-directory lifecycle after
+`COMMITTED` / `ROLLED_BACK`; effective `DATA_DIR` / `IMAGE_CACHE_PATH` usage;
+rollback compatibility on the effective data path; health check with a new
+process identity and successful ACK; real PM2 guard wiring on `mm2`. See the
+ADR table. Do not mark these passed without evidence.
+
 **Release flow overview:** [RELEASE_PROCESS.md](RELEASE_PROCESS.md)  
 **Pilot status:** [GATE4_PILOT_REPORT.md](GATE4_PILOT_REPORT.md)
 

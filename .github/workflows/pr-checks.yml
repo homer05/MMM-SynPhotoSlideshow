@@ -39,3 +39,29 @@ jobs:
       - name: Run tests with coverage
         run: npm run test:coverage
         if: matrix.node-version == '20.x'
+
+  deployment-scripts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install ShellCheck
+        run: sudo apt-get update && sudo apt-get install -y shellcheck
+
+      - name: Deployment script tests
+        timeout-minutes: 80
+        run: bash scripts/tests/run-tests.sh
+
+      - name: ShellCheck
+        run: shellcheck -x -P scripts scripts/*.sh scripts/tests/*.sh
